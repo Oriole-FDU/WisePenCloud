@@ -9,4 +9,7 @@ public interface WebAppValidationMsg {
     String FILENAME_NOT_BLANK = "文件名不能为空";
     String MD5_NOT_BLANK = "文件 MD5 不能为空";
     String EXPECTED_SIZE_NOT_NULL = "预期文件大小必须大于 0";
+    String STATE_KEY_NOT_BLANK = "页面状态键不能为空";
+    String STATE_KEY_TOO_LONG = "页面状态键长度过长";
+    String STATE_VALUE_NOT_BLANK = "页面状态值不能为空";
 }

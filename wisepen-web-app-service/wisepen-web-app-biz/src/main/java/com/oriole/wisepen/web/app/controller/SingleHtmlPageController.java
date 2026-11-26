@@ -18,8 +18,10 @@ import com.oriole.wisepen.resource.enums.ResourceType;
 import com.oriole.wisepen.resource.feign.RemoteResourceService;
 import com.oriole.wisepen.web.app.domain.base.SingleHtmlPageVersionBase;
 import com.oriole.wisepen.web.app.domain.dto.req.SingleHtmlPageCreateRequest;
+import com.oriole.wisepen.web.app.domain.dto.req.SingleHtmlPageStateSetRequest;
 import com.oriole.wisepen.web.app.domain.dto.req.SingleHtmlPageUploadInitRequest;
 import com.oriole.wisepen.web.app.domain.dto.res.SingleHtmlPageInfoResponse;
+import com.oriole.wisepen.web.app.domain.dto.res.SingleHtmlPageStateResponse;
 import com.oriole.wisepen.web.app.domain.dto.res.SingleHtmlPageUploadInitResponse;
 import com.oriole.wisepen.web.app.domain.dto.res.SingleHtmlPageVersionInfoResponse;
 import com.oriole.wisepen.web.app.domain.entity.SingleHtmlPageEntity;
@@ -27,6 +29,7 @@ import com.oriole.wisepen.web.app.domain.entity.SingleHtmlPageVersionEntity;
 import com.oriole.wisepen.web.app.enums.SingleHtmlPageStatus;
 import com.oriole.wisepen.web.app.exception.WebAppError;
 import com.oriole.wisepen.web.app.service.ISingleHtmlPageService;
+import com.oriole.wisepen.web.app.service.ISingleHtmlPageStateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
@@ -48,7 +51,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 import java.util.Map;
 
-@Tag(name = "Single HTML Page", description = "Single HTML Page 信息、版本和内容访问")
+@Tag(name = "Single HTML Page", description = "Single HTML Page 信息、版本、内容与状态访问")
 @RestController
 @RequestMapping("/singleHtmlPage")
 @RequiredArgsConstructor
@@ -61,6 +64,7 @@ public class SingleHtmlPageController {
             + "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
 
     private final ISingleHtmlPageService singleHtmlPageService;
+    private final ISingleHtmlPageStateService singleHtmlPageStateService;
     private final RemoteResourceService remoteResourceService;
 
     @Operation(
@@ -244,6 +248,66 @@ public class SingleHtmlPageController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         assertReadable(resourceId, null);
         return R.ok(singleHtmlPageService.listVersions(resourceId, page, size));
+    }
+
+    @Operation(
+            summary = "获取 Single HTML Page 状态",
+            description = """
+                    - 用途：读取当前用户在指定页面缓存的基本状态，供受控页面容器在页面加载时恢复视图状态。
+                    - 请求：resourceId 指定页面资源；key 可选，未传时返回该页面当前用户的全部状态键值。
+                    - 约束：当前用户必须已登录并拥有资源 VIEW 动作。
+                    - 处理：通过资源服务校验 VIEW 权限后按 userId 与 resourceId 读取状态；不修改任何状态。
+                    - 失败：没有 VIEW 动作 -> WebAppError.SINGLE_HTML_PAGE_PERMISSION_DENIED。
+                    - 响应：返回 resourceId 与状态键值映射，无状态时返回空映射。
+                    """
+    )
+    @PostMapping("/getSingleHtmlPageState")
+    public R<SingleHtmlPageStateResponse> getSingleHtmlPageState(
+            @RequestParam String resourceId,
+            @RequestParam(value = "key", required = false) String key) {
+        assertReadable(resourceId, null);
+        return R.ok(singleHtmlPageStateService.getState(resourceId, SecurityContextHolder.getUserId(), key));
+    }
+
+    @Operation(
+            summary = "设置 Single HTML Page 状态",
+            description = """
+                    - 用途：写入或覆盖当前用户在指定页面缓存中的单个状态键值。
+                    - 请求：resourceId 指定页面资源；key 是状态键；value 是状态值，由页面自行序列化为字符串。
+                    - 约束：当前用户必须已登录并拥有资源 VIEW 动作；key 不能为空且长度不超过 128 个字符；value 不能为空且 UTF-8 字节数不能超过配置上限；页面状态键数量不能超过配置上限。
+                    - 处理：通过资源服务校验 VIEW 权限后按 userId、resourceId 与 key 覆盖写入状态；命中已有 key 时只更新 value，不占用新的键配额。
+                    - 失败：没有 VIEW 动作 -> WebAppError.SINGLE_HTML_PAGE_PERMISSION_DENIED；状态值超过大小限制 -> WebAppError.SINGLE_HTML_PAGE_STATE_TOO_LARGE；状态键数量超过限制 -> WebAppError.SINGLE_HTML_PAGE_STATE_KEY_LIMIT_EXCEEDED。
+                    - 响应：成功时返回空结果。
+                    """
+    )
+    @Log(title = "设置 Single HTML Page 状态", businessType = BusinessType.UPDATE)
+    @PostMapping("/setSingleHtmlPageState")
+    public R<Void> setSingleHtmlPageState(@Valid @RequestBody SingleHtmlPageStateSetRequest request) {
+        assertReadable(request.getResourceId(), null);
+        singleHtmlPageStateService.setState(
+                request.getResourceId(), SecurityContextHolder.getUserId(), request.getKey(), request.getValue());
+        return R.ok();
+    }
+
+    @Operation(
+            summary = "删除 Single HTML Page 状态",
+            description = """
+                    - 用途：删除当前用户在指定页面缓存中的单个状态键。
+                    - 请求：resourceId 指定页面资源；key 指定要删除的状态键。
+                    - 约束：当前用户必须已登录并拥有资源 VIEW 动作。
+                    - 处理：通过资源服务校验 VIEW 权限后删除对应 userId、resourceId 与 key 的状态；键不存在时静默成功。
+                    - 失败：没有 VIEW 动作 -> WebAppError.SINGLE_HTML_PAGE_PERMISSION_DENIED。
+                    - 响应：成功时返回空结果。
+                    """
+    )
+    @Log(title = "删除 Single HTML Page 状态", businessType = BusinessType.DELETE)
+    @PostMapping("/removeSingleHtmlPageState")
+    public R<Void> removeSingleHtmlPageState(
+            @RequestParam String resourceId,
+            @RequestParam String key) {
+        assertReadable(resourceId, null);
+        singleHtmlPageStateService.removeState(resourceId, SecurityContextHolder.getUserId(), key);
+        return R.ok();
     }
 
     private void assertReadable(String resourceId, Integer targetVersion) {

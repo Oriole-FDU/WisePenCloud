@@ -6,7 +6,8 @@ import java.util.Locale;
 
 public enum WebAppSubject implements IBusinessSubject {
     SINGLE_HTML_PAGE,
-    SINGLE_HTML_PAGE_VERSION;
+    SINGLE_HTML_PAGE_VERSION,
+    SINGLE_HTML_PAGE_STATE;
 
     @Override
     public String key() {

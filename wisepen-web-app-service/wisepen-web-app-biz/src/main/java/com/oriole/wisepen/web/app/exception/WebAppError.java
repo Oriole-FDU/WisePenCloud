@@ -21,7 +21,10 @@ public enum WebAppError implements IResult {
 
     SINGLE_HTML_PAGE_VERSION_NOT_FOUND(10211, new ResultKey(BusinessDomain.WEB_APP, WebAppSubject.SINGLE_HTML_PAGE_VERSION, ErrorReason.NOT_FOUND), "Single HTML Page 版本不存在"),
     SINGLE_HTML_PAGE_VERSION_CONFLICT(10221, new ResultKey(BusinessDomain.WEB_APP, WebAppSubject.SINGLE_HTML_PAGE_VERSION, ErrorReason.CONFLICT), "Single HTML Page 版本冲突"),
-    SINGLE_HTML_PAGE_PROCESS_STATE_INVALID(10231, new ResultKey(BusinessDomain.WEB_APP, WebAppSubject.SINGLE_HTML_PAGE_VERSION, ErrorReason.STATE_INVALID), "Single HTML Page 当前状态不能执行该操作");
+    SINGLE_HTML_PAGE_PROCESS_STATE_INVALID(10231, new ResultKey(BusinessDomain.WEB_APP, WebAppSubject.SINGLE_HTML_PAGE_VERSION, ErrorReason.STATE_INVALID), "Single HTML Page 当前状态不能执行该操作"),
+
+    SINGLE_HTML_PAGE_STATE_TOO_LARGE(10331, new ResultKey(BusinessDomain.WEB_APP, WebAppSubject.SINGLE_HTML_PAGE_STATE, ErrorReason.ABOVE_UPPER_BOUND), "Single HTML Page 状态值超过大小限制"),
+    SINGLE_HTML_PAGE_STATE_KEY_LIMIT_EXCEEDED(10332, new ResultKey(BusinessDomain.WEB_APP, WebAppSubject.SINGLE_HTML_PAGE_STATE, ErrorReason.ABOVE_UPPER_BOUND), "Single HTML Page 状态键数量超过限制");
 
     private final Integer code;
     private final ResultKey key;
