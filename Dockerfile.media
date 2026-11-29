@@ -2,8 +2,19 @@ FROM openjdk:21-jdk-slim
 
 WORKDIR /app
 
+# 默认使用阿里云 Debian 镜像
+ARG DEBIAN_MIRROR_BASE=https://mirrors.aliyun.com
+
 # Debian 的 ffmpeg 包同时提供 FFmpeg/FFprobe，media 服务用它们做音视频探测与转码（含 HLS 切片）
-RUN apt-get update \
+RUN for source_file in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
+        if [ -f "$source_file" ]; then \
+            sed -Ei \
+                -e "s|https?://deb\\.debian\\.org|${DEBIAN_MIRROR_BASE}|g" \
+                -e "s|https?://security\\.debian\\.org|${DEBIAN_MIRROR_BASE}|g" \
+                "$source_file"; \
+        fi; \
+    done \
+    && apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && test -x /usr/bin/ffmpeg \
     && test -x /usr/bin/ffprobe \
