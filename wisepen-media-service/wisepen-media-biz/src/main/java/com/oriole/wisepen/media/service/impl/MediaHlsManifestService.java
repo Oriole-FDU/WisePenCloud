@@ -91,7 +91,7 @@ public class MediaHlsManifestService {
                     .append(",RESOLUTION=").append(rendition.getResolution())
                     .append(",CODECS=\"").append(rendition.getCodecs()).append("\"\n");
             // 把子清单地址回指到媒体服务自己的接口
-            builder.append(UriComponentsBuilder.fromPath("getPlaybackManifest")
+            builder.append(UriComponentsBuilder.fromPath("getVideoPlaybackManifest")
                     .queryParam("resourceId", resourceId)
                     .queryParam("manifestPath", rendition.getPlaylistName())
                     .build().encode().toUriString()).append('\n');

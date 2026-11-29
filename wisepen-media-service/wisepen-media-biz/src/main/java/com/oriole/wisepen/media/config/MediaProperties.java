@@ -23,9 +23,9 @@ public class MediaProperties {
         /** 本地媒体处理缓存目录 */
         private String cachePath = "/tmp/wisepen/media/cache/";
         /** FFmpeg 可执行文件路径 */
-        private String ffmpegPath = "ffmpeg";
+        private String ffmpegPath;
         /** FFprobe 可执行文件路径 */
-        private String ffprobePath = "ffprobe";
+        private String ffprobePath;
     }
 
     @Data

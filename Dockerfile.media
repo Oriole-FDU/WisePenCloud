@@ -2,9 +2,11 @@ FROM openjdk:21-jdk-slim
 
 WORKDIR /app
 
-# media 服务需要 FFmpeg/FFprobe 做音视频探测与转码（含 HLS 切片）
-RUN apt-get update && apt-get install -y \
-    ffmpeg \
+# Debian 的 ffmpeg 包同时提供 FFmpeg/FFprobe，media 服务用它们做音视频探测与转码（含 HLS 切片）
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && test -x /usr/bin/ffmpeg \
+    && test -x /usr/bin/ffprobe \
     && rm -rf /var/lib/apt/lists/*
 
 # 接收构建参数：传入模块的相对路径
