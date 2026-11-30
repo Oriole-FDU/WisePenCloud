@@ -8,12 +8,12 @@ import com.oriole.wisepen.common.core.context.SecurityContextHolder;
 
 import jakarta.servlet.http.Cookie;
 import org.springframework.util.StringUtils;
-import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.util.WebUtils;
 
-public class HeaderInterceptor implements HandlerInterceptor {
+public class HeaderInterceptor implements AsyncHandlerInterceptor {
 
     private final String fromSource;
 
@@ -73,7 +73,16 @@ public class HeaderInterceptor implements HandlerInterceptor {
     }
 
     @Override
+    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        clearContext();
+    }
+
+    @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
+        clearContext();
+    }
+
+    private void clearContext() {
         GrayContextHolder.clear();
         SecurityContextHolder.remove();
     }
