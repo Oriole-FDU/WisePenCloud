@@ -11,7 +11,11 @@ import com.oriole.wisepen.resource.exception.ResourceError;
 import com.oriole.wisepen.resource.repository.GroupResConfigRepository;
 import com.oriole.wisepen.resource.repository.ResourceItemRepository;
 import com.oriole.wisepen.resource.mq.IResourceEventPublisher;
+import com.oriole.wisepen.resource.mq.ResourceClientEventPublisher;
 import com.oriole.wisepen.resource.service.IGroupResService;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.GroupConfigChangeType;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +39,7 @@ public class GroupResServiceImpl implements IGroupResService {
     private final GroupResConfigRepository groupResConfigRepository;
     private final ResourceItemRepository resourceItemRepository;
     private final IResourceEventPublisher aclEventPublisher;
+    private final ResourceClientEventPublisher clientEventPublisher;
     private final MongoTemplate mongoTemplate;
 
     @Override
@@ -85,6 +90,8 @@ public class GroupResServiceImpl implements IGroupResService {
                 req.getGroupId(), entity.getFileOrgLogic(), entity.getDefaultMemberActionsMask(),
                 shouldRecalculate, affectedCount);
 
+        clientEventPublisher.publish(ClientEventType.GROUP_CONFIG_CHANGED, req.getGroupId(),
+                ClientEventMeta.GroupConfigChanged.builder().changeType(GroupConfigChangeType.RESOURCE_CONFIG_CHANGED).build());
         if (affectedCount > 0) {
             for (ResourceItemEntity resource : affectedResources) {
                 aclEventPublisher.publishAclRecalculateEvent(resource.getResourceId(), "GROUP_DEFAULT_MASK_CHANGED");

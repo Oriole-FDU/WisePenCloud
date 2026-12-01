@@ -18,9 +18,14 @@ import com.oriole.wisepen.resource.enums.CommentType;
 import com.oriole.wisepen.resource.event.ResourceGroupDashboardMetricEvent;
 import com.oriole.wisepen.resource.exception.ResourceError;
 import com.oriole.wisepen.resource.mq.IResourceEventPublisher;
+import com.oriole.wisepen.resource.mq.ResourceClientEventPublisher;
 import com.oriole.wisepen.resource.repository.*;
 import com.oriole.wisepen.resource.service.IResourceCommentService;
 import com.oriole.wisepen.resource.service.IResourceService;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.CommentChangeType;
+import com.oriole.wisepen.system.api.enums.ResourceMetricsChangeType;
 import com.oriole.wisepen.resource.service.assembler.ResourceInteractionMessageBuilder;
 import com.oriole.wisepen.user.api.domain.base.UserDisplayBase;
 import com.oriole.wisepen.user.api.enums.ResourceGroupDashboardMetricType;
@@ -51,6 +56,7 @@ public class ResourceCommentServiceImpl implements IResourceCommentService {
     private final RemoteUserService remoteUserService;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final IResourceEventPublisher resourceEventPublisher;
+    private final ResourceClientEventPublisher clientEventPublisher;
 
     @Override
     public String createComment(CommentCreateRequest request, String operatorUserId, Map<Long, GroupRoleType> groupRoles) {
@@ -76,6 +82,10 @@ public class ResourceCommentServiceImpl implements IResourceCommentService {
                     resourceItemEntity, operatorUserId, comment.getCommentId(), comment.getContent()));
         }
         log.info("comment created. resourceId={} commentId={} authorId={}", resourceId, comment.getCommentId(), operatorUserId);
+        clientEventPublisher.publish(ClientEventType.RESOURCE_COMMENT_CHANGED, resourceId,
+                ClientEventMeta.ResourceCommentChanged.builder().changeType(CommentChangeType.COMMENT_CREATED).commentId(comment.getCommentId()).build());
+        clientEventPublisher.publish(ClientEventType.RESOURCE_METRICS_CHANGED, resourceId,
+                ClientEventMeta.ResourceMetricsChanged.builder().changeType(ResourceMetricsChangeType.COMMENT_COUNT).build());
         return comment.getCommentId();
     }
 
@@ -127,6 +137,11 @@ public class ResourceCommentServiceImpl implements IResourceCommentService {
 
         log.info("reply created. resourceId={} rootCommentId={} replyToCommentId={} commentId={} authorId={}",
                 replyToComment.getResourceId(), rootCommentId, replyToComment.getCommentId(), reply.getCommentId(), operatorUserId);
+        clientEventPublisher.publish(ClientEventType.RESOURCE_COMMENT_CHANGED, resourceId,
+                ClientEventMeta.ResourceCommentChanged.builder().changeType(CommentChangeType.REPLY_CREATED)
+                        .commentId(reply.getCommentId()).rootCommentId(rootCommentId).build());
+        clientEventPublisher.publish(ClientEventType.RESOURCE_METRICS_CHANGED, resourceId,
+                ClientEventMeta.ResourceMetricsChanged.builder().changeType(ResourceMetricsChangeType.COMMENT_COUNT).build());
         return reply.getCommentId();
     }
 
@@ -157,6 +172,11 @@ public class ResourceCommentServiceImpl implements IResourceCommentService {
                 groupId -> applicationEventPublisher.publishEvent(new ResourceGroupDashboardMetricEvent(groupId, resourceId, actorUserId, ResourceGroupDashboardMetricType.RESOURCE_COMMENT, -1))
         );
 
+        clientEventPublisher.publish(ClientEventType.RESOURCE_COMMENT_CHANGED, resourceId,
+                ClientEventMeta.ResourceCommentChanged.builder().changeType(CommentChangeType.COMMENT_DELETED)
+                        .commentId(commentId).rootCommentId(comment.getRootCommentId()).build());
+        clientEventPublisher.publish(ClientEventType.RESOURCE_METRICS_CHANGED, resourceId,
+                ClientEventMeta.ResourceMetricsChanged.builder().changeType(ResourceMetricsChangeType.COMMENT_COUNT).build());
         if (CommentType.COMMENT.equals(comment.getCommentType())) {
             log.info("comment deleted. commentId={} operatorUserId={}", commentId, operatorUserId);
         } else {
@@ -187,6 +207,8 @@ public class ResourceCommentServiceImpl implements IResourceCommentService {
             customInteractionRecordRepository.pullFromLikedCommentIds(resourceId, operatorUserId, commentId);
             customCommentRepository.updateLikeCount(commentId, -1); // 评论赞数减少
             log.info("comment like removed. commentId={} resourceId={} operatorUserId={}", commentId, resourceId, operatorUserId);
+            clientEventPublisher.publish(ClientEventType.RESOURCE_COMMENT_CHANGED, resourceId,
+                    ClientEventMeta.ResourceCommentChanged.builder().changeType(CommentChangeType.COMMENT_LIKE_CHANGED).commentId(commentId).build());
             return false;
         } else {
             customInteractionRecordRepository.addToLikedCommentIds(resourceId, operatorUserId, commentId);
@@ -196,6 +218,8 @@ public class ResourceCommentServiceImpl implements IResourceCommentService {
                         resourceItemEntity, operatorUserId, commentId, comment.getAuthorId()));
             }
             log.info("comment like added. commentId={} resourceId={} operatorUserId={}", commentId, resourceId, operatorUserId);
+            clientEventPublisher.publish(ClientEventType.RESOURCE_COMMENT_CHANGED, resourceId,
+                    ClientEventMeta.ResourceCommentChanged.builder().changeType(CommentChangeType.COMMENT_LIKE_CHANGED).commentId(commentId).build());
             return true;
         }
     }

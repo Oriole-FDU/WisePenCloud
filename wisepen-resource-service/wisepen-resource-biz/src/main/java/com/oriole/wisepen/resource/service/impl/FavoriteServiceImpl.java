@@ -27,6 +27,11 @@ import com.oriole.wisepen.resource.service.IResourceService;
 import com.oriole.wisepen.resource.service.assembler.ResourceInteractionMessageBuilder;
 import com.oriole.wisepen.resource.service.assembler.ResourceItemResponseAssembler;
 import com.oriole.wisepen.resource.service.IFavoriteService;
+import com.oriole.wisepen.resource.mq.ResourceClientEventPublisher;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.FavoriteChangeType;
+import com.oriole.wisepen.system.api.enums.ResourceMetricsChangeType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -55,6 +60,7 @@ public class FavoriteServiceImpl implements IFavoriteService {
     private final ResourceItemRepository resourceItemRepository;
     private final ResourceItemResponseAssembler resourceItemResponseAssembler;
     private final IResourceEventPublisher resourceEventPublisher;
+    private final ResourceClientEventPublisher clientEventPublisher;
 
     @Override
     @Transactional
@@ -72,6 +78,10 @@ public class FavoriteServiceImpl implements IFavoriteService {
                 resourceItemRepository.findById(resourceId).ifPresent(
                         resource -> customResourceItemRepository.updateFavoriteCount(resource.getResourceId(), -1));
                 log.info("resource favorite removed. resourceId={} userId={}", resourceId, userId);
+                clientEventPublisher.publish(ClientEventType.USER_FAVORITES_CHANGED, userId,
+                        ClientEventMeta.FavoriteChanged.builder().changeType(FavoriteChangeType.RESOURCE_UNFAVORITED).resourceId(resourceId).build());
+                clientEventPublisher.publish(ClientEventType.RESOURCE_METRICS_CHANGED, resourceId,
+                        ClientEventMeta.ResourceMetricsChanged.builder().changeType(ResourceMetricsChangeType.FAVORITE_COUNT).build());
             });
             return;
         }
@@ -111,6 +121,10 @@ public class FavoriteServiceImpl implements IFavoriteService {
                 resourceEventPublisher.publishUserMessage(ResourceInteractionMessageBuilder.favorite(targetResource, userId));
             }
             log.info("resource favorite created. resourceId={} userId={} collectionCount={}", resourceId, userId, collectionIds.size());
+            clientEventPublisher.publish(ClientEventType.USER_FAVORITES_CHANGED, userId,
+                    ClientEventMeta.FavoriteChanged.builder().changeType(FavoriteChangeType.RESOURCE_FAVORITED).resourceId(resourceId).build());
+            clientEventPublisher.publish(ClientEventType.RESOURCE_METRICS_CHANGED, resourceId,
+                    ClientEventMeta.ResourceMetricsChanged.builder().changeType(ResourceMetricsChangeType.FAVORITE_COUNT).build());
             return;
         }
 
@@ -131,6 +145,8 @@ public class FavoriteServiceImpl implements IFavoriteService {
         customFavoriteCollectionRepository.updateItemCount(addedCollectionIds, 1);
         customFavoriteCollectionRepository.updateItemCount(removedCollectionIds, -1);
         log.info("resource favorite updated. resourceId={} userId={} collectionCount={}", resourceId, userId, collectionIds.size());
+        clientEventPublisher.publish(ClientEventType.USER_FAVORITES_CHANGED, userId,
+                ClientEventMeta.FavoriteChanged.builder().changeType(FavoriteChangeType.COLLECTIONS_CHANGED).resourceId(resourceId).build());
     }
 
     private Set<String> normalizeCollectionIds(List<String> collectionIds) {
@@ -159,6 +175,8 @@ public class FavoriteServiceImpl implements IFavoriteService {
                 userId, request.getCollectionName(), request.getDescription(), false);
         String newCollectionId = favoriteCollectionRepository.save(entity).getCollectionId();
         log.info("favorite collection created. collectionId={} userId={}", newCollectionId, userId);
+        clientEventPublisher.publish(ClientEventType.USER_FAVORITES_CHANGED, userId,
+                ClientEventMeta.FavoriteChanged.builder().changeType(FavoriteChangeType.COLLECTION_CREATED).collectionId(newCollectionId).build());
         return newCollectionId;
     }
 
@@ -169,6 +187,8 @@ public class FavoriteServiceImpl implements IFavoriteService {
         entity.setDescription(request.getDescription());
         favoriteCollectionRepository.save(entity);
         log.info("favorite collection updated. collectionId={} userId={}", request.getCollectionId(), userId);
+        clientEventPublisher.publish(ClientEventType.USER_FAVORITES_CHANGED, userId,
+                ClientEventMeta.FavoriteChanged.builder().changeType(FavoriteChangeType.COLLECTION_UPDATED).collectionId(request.getCollectionId()).build());
     }
 
     @Override
@@ -220,6 +240,11 @@ public class FavoriteServiceImpl implements IFavoriteService {
 
         log.info("favorite collection deleted. collectionId={} userId={} affectedRefCount={}",
                 request.getCollectionId(), userId, affectedRefs.size());
+        clientEventPublisher.publish(ClientEventType.USER_FAVORITES_CHANGED, userId,
+                ClientEventMeta.FavoriteChanged.builder().changeType(FavoriteChangeType.COLLECTION_DELETED).collectionId(request.getCollectionId()).build());
+        deletedRefs.stream().map(FavoriteResourceRef::getResourceId).distinct().forEach(resourceId ->
+                clientEventPublisher.publish(ClientEventType.RESOURCE_METRICS_CHANGED, resourceId,
+                        ClientEventMeta.ResourceMetricsChanged.builder().changeType(ResourceMetricsChangeType.FAVORITE_COUNT).build()));
     }
 
     @Override

@@ -36,8 +36,16 @@ import com.oriole.wisepen.resource.event.TagTrashedEvent;
 import com.oriole.wisepen.resource.exception.ResourceError;
 import com.oriole.wisepen.resource.repository.*;
 import com.oriole.wisepen.resource.mq.IResourceEventPublisher;
+import com.oriole.wisepen.resource.mq.ResourceClientEventPublisher;
 import com.oriole.wisepen.resource.service.*;
 import com.oriole.wisepen.resource.service.assembler.ResourceItemResponseAssembler;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.FavoriteChangeType;
+import com.oriole.wisepen.system.api.enums.GroupConfigChangeType;
+import com.oriole.wisepen.system.api.enums.ResourceAccessChangeType;
+import com.oriole.wisepen.system.api.enums.ResourceEntityChangeType;
+import com.oriole.wisepen.system.api.enums.ResourceSpaceChangeType;
 import com.oriole.wisepen.user.api.domain.base.UserDisplayBase;
 import com.oriole.wisepen.user.api.enums.ResourceGroupDashboardMetricType;
 import com.oriole.wisepen.user.api.feign.RemoteUserService;
@@ -84,6 +92,7 @@ public class ResourceServiceImpl implements IResourceService {
     private final ResourceCommentRepository resourceCommentRepository;
 
     private final IResourceEventPublisher eventPublisher;
+    private final ResourceClientEventPublisher clientEventPublisher;
     private final MongoTemplate mongoTemplate;
 
     private final IGroupResService groupResService;
@@ -230,6 +239,9 @@ public class ResourceServiceImpl implements IResourceService {
 
         log.info("resource renamed. resourceId={} oldName={} newName={}",
                 entity.getResourceId(), oldName, req.getNewName());
+        clientEventPublisher.publish(ClientEventType.RESOURCE_ENTITY_CHANGED, entity.getResourceId(),
+                ClientEventMeta.ResourceEntityChanged.builder().changeType(ResourceEntityChangeType.RENAMED).build());
+        publishResourceSpaceChanged(entity, ResourceSpaceChangeType.RESOURCE_UPDATED);
     }
 
     public List<GroupTagBind> updateResourceGroupBinds(List<GroupTagBind> groupBinds, String groupId, List<String> tagIds) {
@@ -322,6 +334,8 @@ public class ResourceServiceImpl implements IResourceService {
                 summarizeIds(entities.stream().map(ResourceItemEntity::getResourceId).toList()),
                 groupId,
                 tagIds.size());
+        clientEventPublisher.publish(ClientEventType.USER_RESOURCE_SPACE_CHANGED, groupId.substring(ResourceConstants.PERSONAL_GROUP_PREFIX.length()),
+                ClientEventMeta.ResourceSpaceChanged.builder().changeType(ResourceSpaceChangeType.RESOURCE_TAGS_CHANGED).resourceIds(resourceIds).tagIds(tagIds).build());
         for (ResourceItemEntity entity : trashedEntities) {
             eventPublisher.publishAclRecalculateEvent(entity.getResourceId(), "STRIP_GROUP_PERMISSION");
         }
@@ -377,6 +391,9 @@ public class ResourceServiceImpl implements IResourceService {
                 summarizeIds(entities.stream().map(ResourceItemEntity::getResourceId).toList()),
                 groupId,
                 tagIds == null ? 0 : tagIds.size());
+        clientEventPublisher.publish(ClientEventType.GROUP_RESOURCE_SPACE_CHANGED, groupId,
+                ClientEventMeta.ResourceSpaceChanged.builder().changeType(ResourceSpaceChangeType.RESOURCE_TAGS_CHANGED)
+                        .resourceIds(entities.stream().map(ResourceItemEntity::getResourceId).toList()).tagIds(tagIds).build());
         for (ResourceItemEntity entity : entities) {
             eventPublisher.publishAclRecalculateEvent(entity.getResourceId(), "RESOURCE_TAGS_CHANGED");
         }
@@ -409,6 +426,8 @@ public class ResourceServiceImpl implements IResourceService {
     @Override
     public void updateResourceActionPermission(ResourceUpdateActionPermissionRequest req){
         ResourceItemEntity entity = getResourceEntity(req.getResourceId());
+        Set<String> previousSpecifiedUserIds = entity.getSpecifiedUsersGrantedActionsMask() == null
+                ? Collections.emptySet() : new LinkedHashSet<>(entity.getSpecifiedUsersGrantedActionsMask().keySet());
 
         // 设置小组权限覆盖
         if (req.getOverrideGrantedActions() != null) {
@@ -445,6 +464,24 @@ public class ResourceServiceImpl implements IResourceService {
                 entity.getOverrideGrantedActionsMask() != null,
                 entity.getSpecifiedUsersGrantedActionsMask() == null ? 0 : entity.getSpecifiedUsersGrantedActionsMask().size());
 
+        clientEventPublisher.publish(ClientEventType.RESOURCE_ACCESS_CHANGED, entity.getResourceId(),
+                ClientEventMeta.ResourceAccessChanged.builder().changeType(ResourceAccessChangeType.PERMISSION_CHANGED).build());
+
+        Set<String> affectedUserIds = new LinkedHashSet<>(previousSpecifiedUserIds);
+        if (req.getSpecifiedUsersGrantedActions() != null) {
+            affectedUserIds.addAll(req.getSpecifiedUsersGrantedActions().keySet());
+        }
+        affectedUserIds.forEach(userId -> {
+            List<ResourceAction> actions = req.getSpecifiedUsersGrantedActions() == null ? null : req.getSpecifiedUsersGrantedActions().get(userId);
+            clientEventPublisher.publish(ClientEventType.USER_RESOURCE_ACCESS_CHANGED, userId,
+                    ClientEventMeta.UserResourceAccessChanged.builder().resourceId(entity.getResourceId())
+                            .changeType(actions == null || actions.isEmpty() ? ResourceAccessChangeType.REVOKED : ResourceAccessChangeType.GRANTED)
+                            .changedActions(actions == null ? Collections.emptyList() : actions.stream().map(Enum::name).toList()).build());
+        });
+        if (req.getOverrideGrantedActions() != null) {
+            req.getOverrideGrantedActions().keySet().forEach(groupId -> clientEventPublisher.publish(ClientEventType.GROUP_RESOURCE_ACCESS_CHANGED, groupId,
+                    ClientEventMeta.GroupResourceAccessChanged.builder().changeType(ResourceAccessChangeType.PERMISSION_CHANGED).resourceIds(List.of(entity.getResourceId())).build()));
+        }
         // 保存资源级权限覆盖后，触发重算
         eventPublisher.publishAclRecalculateEvent(entity.getResourceId(), "RESOURCE_ACTION_PERMISSION_CHANGED");
     }
@@ -463,6 +500,10 @@ public class ResourceServiceImpl implements IResourceService {
         resourceItemRepository.save(entity);
         log.info("resource AI billing approval changed. resourceId={} groupId={} approved={}",
                 req.getResourceId(), req.getGroupId(), req.getApproved());
+        clientEventPublisher.publish(ClientEventType.RESOURCE_ENTITY_CHANGED, entity.getResourceId(),
+                ClientEventMeta.ResourceEntityChanged.builder().changeType(ResourceEntityChangeType.AI_BILLING_APPROVAL_CHANGED).build());
+        clientEventPublisher.publish(ClientEventType.GROUP_CONFIG_CHANGED, req.getGroupId(),
+                ClientEventMeta.GroupConfigChanged.builder().changeType(GroupConfigChangeType.RESOURCE_AI_BILLING_APPROVAL).build());
     }
 
     @Override
@@ -682,6 +723,10 @@ public class ResourceServiceImpl implements IResourceService {
         resourceItemRepository.deleteAllById(resourceIds);// 从业务表中物理擦除
         log.info("resources deleted. mode=soft count={} resourceIds={}",
                 entities.size(), summarizeIds(resourceIds));
+        entities.forEach(entity -> {
+            clientEventPublisher.publish(ClientEventType.RESOURCE_DELETED, entity.getResourceId(), null);
+            publishResourceSpaceChanged(entity, ResourceSpaceChangeType.RESOURCE_DELETED);
+        });
     }
 
     @Override
@@ -727,6 +772,9 @@ public class ResourceServiceImpl implements IResourceService {
             }
             // 清理资源对应的收藏行为记录表
             favoriteResourceRefRepository.deleteByResourceIdIn(deletedResourceIds);
+            deletedFavoriteRefs.stream().map(FavoriteResourceRef::getUserId).distinct().forEach(userId ->
+                    clientEventPublisher.publish(ClientEventType.USER_FAVORITES_CHANGED, userId,
+                            ClientEventMeta.FavoriteChanged.builder().changeType(FavoriteChangeType.RESOURCE_DELETED).build()));
 
             log.info("resources deleted. mode=hard count={} resourceIds={}",
                     deletedCount, summarizeIds(resourceIds));
@@ -742,6 +790,9 @@ public class ResourceServiceImpl implements IResourceService {
             BeanUtil.copyProperties(dto, entity, CopyOptions.create().ignoreNullValue());
             resourceItemRepository.save(entity);
             log.info("resource attributes updated. resourceId={}", entity.getResourceId());
+            clientEventPublisher.publish(ClientEventType.RESOURCE_ENTITY_CHANGED, entity.getResourceId(),
+                    ClientEventMeta.ResourceEntityChanged.builder().changeType(ResourceEntityChangeType.ATTRIBUTES_CHANGED).build());
+            publishResourceSpaceChanged(entity, ResourceSpaceChangeType.RESOURCE_UPDATED);
         }, () -> log.warn("resource attributes update skipped. resourceId={}", dto.getResourceId()));
     }
 
@@ -971,6 +1022,19 @@ public class ResourceServiceImpl implements IResourceService {
 
         bindEntity.setComputedGroupAcls(computedGroupAcls);
         bindEntity.setUpdateTime(LocalDateTime.now());
+        // 发个人空间中资源权限变化事件
+        clientEventPublisher.publish(ClientEventType.RESOURCE_ACCESS_CHANGED, resourceId,
+                ClientEventMeta.ResourceAccessChanged.builder().changeType(ResourceAccessChangeType.ACL_RECALCULATED).build());
+        if (bindEntity.getGroupBinds() != null) {
+            bindEntity.getGroupBinds().stream()
+                    .map(GroupTagBind::getGroupId)
+                    .filter(groupId -> !groupId.startsWith(ResourceConstants.PERSONAL_GROUP_PREFIX))
+                    .map(groupId -> groupId.startsWith(ResourceConstants.MARKET_GROUP_PREFIX) ? groupId.substring(ResourceConstants.MARKET_GROUP_PREFIX.length()) : groupId)
+                    .distinct().forEach( // 发组空间中资源权限变化事件
+                            groupId -> clientEventPublisher.publish(ClientEventType.GROUP_RESOURCE_ACCESS_CHANGED, groupId,
+                            ClientEventMeta.GroupResourceAccessChanged.builder().changeType(ResourceAccessChangeType.ACL_RECALCULATED).resourceIds(List.of(resourceId)).build())
+                    );
+        }
         return Optional.of(bindEntity);
     }
 
@@ -1115,6 +1179,26 @@ public class ResourceServiceImpl implements IResourceService {
         // 合并 actionsMask 和 marketActionsMask
         return logResolved(dto, new ResourceCheckPermissionResDTO(resourceAccessRole, permissionSources,
                 ResourceAction.permissionCodeToActions(actionsMask | marketActionsMask)));
+    }
+
+    private void publishResourceSpaceChanged(ResourceItemEntity entity, ResourceSpaceChangeType changeType) {
+        ClientEventMeta.ResourceSpaceChanged meta = ClientEventMeta.ResourceSpaceChanged.builder()
+                .changeType(changeType)
+                .resourceIds(List.of(entity.getResourceId()))
+                .build();
+        // 发用户个人空间中资源变化事件
+        clientEventPublisher.publish(ClientEventType.USER_RESOURCE_SPACE_CHANGED, entity.getOwnerId(), meta);
+        if (entity.getGroupBinds() == null) {
+            return;
+        }
+        entity.getGroupBinds().stream()
+                .map(GroupTagBind::getGroupId)
+                // 过滤个人
+                .filter(groupId -> !groupId.startsWith(ResourceConstants.PERSONAL_GROUP_PREFIX))
+                .map(groupId -> groupId.startsWith(ResourceConstants.MARKET_GROUP_PREFIX) ? groupId.substring(ResourceConstants.MARKET_GROUP_PREFIX.length()) : groupId)
+                .distinct().forEach( // 发小组空间中资源变化事件
+                        groupId -> clientEventPublisher.publish(ClientEventType.GROUP_RESOURCE_SPACE_CHANGED, groupId, meta)
+                );
     }
 
     /**

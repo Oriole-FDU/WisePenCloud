@@ -8,6 +8,9 @@ import com.oriole.wisepen.common.core.domain.PageR;
 import com.oriole.wisepen.common.core.domain.enums.GroupRoleType;
 import com.oriole.wisepen.common.core.domain.enums.GroupType;
 import com.oriole.wisepen.common.core.exception.ServiceException;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.GroupConfigChangeType;
 import com.oriole.wisepen.user.api.domain.base.UserDisplayBase;
 import com.oriole.wisepen.user.api.domain.dto.req.GroupAiBillingPolicyUpdateRequest;
 import com.oriole.wisepen.user.api.domain.dto.req.GroupCreateRequest;
@@ -24,6 +27,7 @@ import com.oriole.wisepen.user.domain.entity.GroupMemberEntity;
 import com.oriole.wisepen.user.exception.UserError;
 import com.oriole.wisepen.user.mapper.GroupMapper;
 import com.oriole.wisepen.user.mapper.GroupMemberMapper;
+import com.oriole.wisepen.user.mq.UserClientEventPublisher;
 import com.oriole.wisepen.user.service.IDisplayService;
 import com.oriole.wisepen.resource.feign.RemoteResourceService;
 import com.oriole.wisepen.user.service.IGroupMemberService;
@@ -48,6 +52,7 @@ public class GroupServiceImpl implements IGroupService {
     private final IWalletService walletService;
     private final IDisplayService displayService;
     private final RemoteResourceService remoteResourceService;
+    private final UserClientEventPublisher clientEventPublisher;
 
     @Override
     public void joinGroup(GroupMemberJoinRequest req, Long userId, Set<Long> userJoinedGroupIds) {
@@ -89,6 +94,8 @@ public class GroupServiceImpl implements IGroupService {
         if (rows == 0) {
             throw new ServiceException(UserError.GROUP_NOT_EXIST);
         }
+        clientEventPublisher.publish(ClientEventType.GROUP_CONFIG_CHANGED, req.getGroupId().toString(),
+                ClientEventMeta.GroupConfigChanged.builder().changeType(GroupConfigChangeType.GROUP_INFO).build());
     }
 
     @Override
@@ -100,6 +107,8 @@ public class GroupServiceImpl implements IGroupService {
         if (groupMapper.updateById(group) == 0) {
             throw new ServiceException(UserError.GROUP_NOT_EXIST);
         }
+        clientEventPublisher.publish(ClientEventType.GROUP_CONFIG_CHANGED, req.getGroupId().toString(),
+                ClientEventMeta.GroupConfigChanged.builder().changeType(GroupConfigChangeType.AI_BILLING_POLICY).build());
     }
 
     @Override

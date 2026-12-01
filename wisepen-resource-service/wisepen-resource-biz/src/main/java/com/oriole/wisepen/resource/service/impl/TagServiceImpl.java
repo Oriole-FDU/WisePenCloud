@@ -16,8 +16,12 @@ import com.oriole.wisepen.resource.event.TagChangedEvent;
 import com.oriole.wisepen.resource.event.TagDeletedEvent;
 import com.oriole.wisepen.resource.event.TagTrashedEvent;
 import com.oriole.wisepen.resource.exception.ResourceError;
+import com.oriole.wisepen.resource.mq.ResourceClientEventPublisher;
 import com.oriole.wisepen.resource.repository.TagRepository;
 import com.oriole.wisepen.resource.service.ITagService;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.ResourceSpaceChangeType;
 import com.oriole.wisepen.user.api.domain.base.GroupDisplayBase;
 import com.oriole.wisepen.user.api.domain.base.UserDisplayBase;
 import com.oriole.wisepen.user.api.feign.RemoteUserService;
@@ -47,6 +51,7 @@ public class TagServiceImpl implements ITagService {
     private final RemoteUserService remoteUserService;
 
     private final ApplicationEventPublisher eventPublisher;
+    private final ResourceClientEventPublisher clientEventPublisher;
 
     @Override
     public String createTag(TagCreateRequest tagCreateRequest, String creatorUserId) {
@@ -127,6 +132,7 @@ public class TagServiceImpl implements ITagService {
         TagEntity saved = tagRepository.save(entity);
         log.info("tag created. groupId={} parentId={} tagId={} isPath={}",
                 saved.getGroupId(), saved.getParentId(), saved.getTagId(), saved.getIsPath());
+        publishResourceSpaceChanged(groupID, ResourceSpaceChangeType.TAG_CREATED, List.of(saved.getTagId()), saved.getParentId());
         return saved.getTagId();
     }
 
@@ -299,6 +305,7 @@ public class TagServiceImpl implements ITagService {
 
         log.info("tag updated. groupId={} tagId={} nameChanged={} permissionChanged={}",
                 groupID, targetId, nameChanged, isPermissionChanged);
+        publishResourceSpaceChanged(groupID, ResourceSpaceChangeType.TAG_UPDATED, List.of(targetId), entity.getParentId());
 
         if (isPermissionChanged) {
             log.info("tag permission changed. groupId={} tagId={} taggedResourceAclGrantScope={} tagMountPermissionScope={}",
@@ -448,6 +455,7 @@ public class TagServiceImpl implements ITagService {
             // 正常的移动，通知所有挂在它以及它子孙节点上的资源重新计算权限
             eventPublisher.publishEvent(new TagChangedEvent(affectedTagIds, groupID.startsWith(ResourceConstants.PERSONAL_GROUP_PREFIX)));
         }
+        publishResourceSpaceChanged(groupID, ResourceSpaceChangeType.TAG_MOVED, affectedTagIds, newParentId);
     }
 
     @Override
@@ -528,6 +536,21 @@ public class TagServiceImpl implements ITagService {
         if (!normalDeletedTagIds.isEmpty()) {
             eventPublisher.publishEvent(new TagDeletedEvent(normalDeletedTagIds, isPersonalTag, false));
         }
+        publishResourceSpaceChanged(
+                groupID,
+                ResourceSpaceChangeType.TAG_DELETED,
+                deletedTags.stream().map(TagEntity::getTagId).toList(),
+                null);
+    }
+
+    private void publishResourceSpaceChanged(String groupId, ResourceSpaceChangeType changeType, List<String> tagIds, String targetTagId) {
+        ClientEventMeta.ResourceSpaceChanged meta = ClientEventMeta.ResourceSpaceChanged.builder().changeType(changeType).tagIds(tagIds).targetTagId(targetTagId).build();
+        if (groupId.startsWith(PERSONAL_GROUP_PREFIX)) {
+            clientEventPublisher.publish(ClientEventType.USER_RESOURCE_SPACE_CHANGED, groupId.substring(PERSONAL_GROUP_PREFIX.length()), meta);
+            return;
+        }
+        String targetGroupId = groupId.startsWith(MARKET_GROUP_PREFIX) ? groupId.substring(MARKET_GROUP_PREFIX.length()) : groupId;
+        clientEventPublisher.publish(ClientEventType.GROUP_RESOURCE_SPACE_CHANGED, targetGroupId, meta);
     }
 
     // 判断目标父节点是否为回收站，或处于回收站的子孙层级中

@@ -11,6 +11,9 @@ import com.oriole.wisepen.common.core.domain.PageR;
 import com.oriole.wisepen.common.core.domain.enums.GroupRoleType;
 import com.oriole.wisepen.common.core.domain.enums.GroupType;
 import com.oriole.wisepen.common.core.exception.ServiceException;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.MembershipChangeType;
 import com.oriole.wisepen.user.api.domain.base.UserDisplayBase;
 import com.oriole.wisepen.user.api.domain.dto.req.*;
 import com.oriole.wisepen.user.api.domain.dto.res.GroupMemberDetailResponse;
@@ -18,6 +21,7 @@ import com.oriole.wisepen.user.cache.RedisCacheManager;
 import com.oriole.wisepen.user.domain.entity.*;
 import com.oriole.wisepen.user.exception.UserError;
 import com.oriole.wisepen.user.mapper.*;
+import com.oriole.wisepen.user.mq.UserClientEventPublisher;
 import com.oriole.wisepen.user.service.IDisplayService;
 import com.oriole.wisepen.user.service.IGroupMemberService;
 import lombok.RequiredArgsConstructor;
@@ -38,6 +42,7 @@ public class GroupMemberServiceImpl implements IGroupMemberService {
 	private final GroupMapper groupMapper;
 	private final IDisplayService displayService;
 	private final RedisCacheManager redisCacheManager;
+	private final UserClientEventPublisher clientEventPublisher;
 
 	@Override
 	public Map<String, Integer> getGroupRoleMapByUserId(Long userId) {
@@ -67,7 +72,9 @@ public class GroupMemberServiceImpl implements IGroupMemberService {
 
 		// 更新 Redis
 		redisCacheManager.updateGroupRoleMapInContext(userId, groupId, groupRoleType);
+		publishMembershipChanged(groupId, userId, MembershipChangeType.JOINED, null, groupRoleType);
 	}
+
 
 	@Override
 	public void quitGroup(GroupMemberQuitRequest req, Long userId, GroupRoleType opGroupRoleType) {
@@ -82,7 +89,9 @@ public class GroupMemberServiceImpl implements IGroupMemberService {
 
 		// 更新 Redis
 		redisCacheManager.updateGroupRoleMapInContext(userId, req.getGroupId(), GroupRoleType.NOT_MEMBER);
+		publishMembershipChanged(req.getGroupId(), userId, MembershipChangeType.REMOVED, opGroupRoleType, null);
 	}
+
 
 	@Override
 	public void kickGroupMembers(GroupMemberKickRequest req, Long opUserId, GroupRoleType opGroupRoleType) {
@@ -122,9 +131,15 @@ public class GroupMemberServiceImpl implements IGroupMemberService {
 		groupMemberMapper.delete(deleteWrapper);
 
 		// 更新 Redis
-		validUserIdsToDelete.forEach(targetId ->
-				redisCacheManager.updateGroupRoleMapInContext(targetId, req.getGroupId(), GroupRoleType.NOT_MEMBER)
-		);
+		validUserIdsToDelete.forEach(targetId -> {
+		redisCacheManager.updateGroupRoleMapInContext(targetId, req.getGroupId(), GroupRoleType.NOT_MEMBER);
+		GroupRoleType oldRole = targetMembers.stream()
+				.filter(member -> member.getUserId().equals(targetId))
+				.map(GroupMemberEntity::getRole)
+				.findFirst().orElse(null);
+		publishMembershipChanged(req.getGroupId(), targetId, MembershipChangeType.REMOVED, oldRole, null);
+	});
+
 	}
 
 	@Override
@@ -274,9 +289,15 @@ public class GroupMemberServiceImpl implements IGroupMemberService {
 
 		groupMemberMapper.update(null, wrapper);
 
-		actualUserIdsToUpdate.forEach(targetId ->
-						redisCacheManager.updateGroupRoleMapInContext(targetId, req.getGroupId(), req.getRole())
-		);
+		actualUserIdsToUpdate.forEach(targetId -> {
+		redisCacheManager.updateGroupRoleMapInContext(targetId, req.getGroupId(), req.getRole());
+		GroupRoleType oldRole = existMembers.stream()
+				.filter(member -> member.getUserId().equals(targetId))
+				.map(GroupMemberEntity::getRole)
+				.findFirst().orElse(null);
+		publishMembershipChanged(req.getGroupId(), targetId, MembershipChangeType.ROLE_CHANGED, oldRole, req.getRole());
+	});
+
 	}
 
 	@Override
@@ -288,8 +309,24 @@ public class GroupMemberServiceImpl implements IGroupMemberService {
 		groupMemberMapper.delete(queryWrapper);
 
 		// 3. 精准同步：遍历所有被踢出的成员，将他们的 Redis 状态置为 NOT_MEMBER
-		allMembers.forEach(member ->
-				redisCacheManager.updateGroupRoleMapInContext(member.getUserId(), groupId, GroupRoleType.NOT_MEMBER)
-		);
+		allMembers.forEach(member -> {
+			redisCacheManager.updateGroupRoleMapInContext(member.getUserId(), groupId, GroupRoleType.NOT_MEMBER);
+			publishMembershipChanged(groupId, member.getUserId(), MembershipChangeType.REMOVED, member.getRole(), null);
+		});
+	}
+
+	private void publishMembershipChanged(
+			Long groupId,
+			Long userId,
+			MembershipChangeType changeType,
+			GroupRoleType oldRole,
+			GroupRoleType newRole
+	) {
+		// 成员变更要通知小组和个人
+		clientEventPublisher.publish(ClientEventType.USER_GROUP_MEMBERSHIP_CHANGED, userId.toString(),
+				ClientEventMeta.UserGroupMembershipChanged.builder().changeType(changeType).groupId(groupId.toString()).build());
+		clientEventPublisher.publish(ClientEventType.GROUP_MEMBERSHIP_CHANGED, groupId.toString(),
+				ClientEventMeta.GroupMembershipChanged.builder().changeType(changeType).memberUserId(userId.toString())
+						.oldRole(oldRole == null ? null : oldRole.name()).newRole(newRole == null ? null : newRole.name()).build());
 	}
 }

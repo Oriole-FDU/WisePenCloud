@@ -11,12 +11,16 @@ import com.oriole.wisepen.resource.domain.entity.ResourceItemEntity;
 import com.oriole.wisepen.resource.domain.entity.ResourceUserInteractionRecordEntity;
 import com.oriole.wisepen.resource.event.ResourceGroupDashboardMetricEvent;
 import com.oriole.wisepen.resource.mq.IResourceEventPublisher;
+import com.oriole.wisepen.resource.mq.ResourceClientEventPublisher;
 import com.oriole.wisepen.resource.repository.CustomResourceItemRepository;
 import com.oriole.wisepen.resource.repository.CustomResourceUserInteractionRecordRepository;
 import com.oriole.wisepen.resource.repository.ResourceUserInteractionRecordRepository;
 import com.oriole.wisepen.resource.service.IResourceInteractionService;
 import com.oriole.wisepen.resource.service.IResourceService;
 import com.oriole.wisepen.resource.service.assembler.ResourceInteractionMessageBuilder;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.ResourceMetricsChangeType;
 import com.oriole.wisepen.user.api.enums.ResourceGroupDashboardMetricType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,6 +42,7 @@ public class ResourceInteractionServiceImpl implements IResourceInteractionServi
     private final RedisCacheManager redisCacheManager;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final IResourceEventPublisher resourceEventPublisher;
+    private final ResourceClientEventPublisher clientEventPublisher;
 
     @Override
     public ResourceUserInteractionRecordResponse getResourceUserInteractionInfo(String resourceId, String userId) {
@@ -61,6 +66,8 @@ public class ResourceInteractionServiceImpl implements IResourceInteractionServi
                     groupId -> applicationEventPublisher.publishEvent(new ResourceGroupDashboardMetricEvent(groupId, resourceId, actorUserId, ResourceGroupDashboardMetricType.RESOURCE_READ, 1))
             );
             log.info("resource read count incremented. resourceId={} userId={}", resourceId, userId);
+            clientEventPublisher.publish(ClientEventType.RESOURCE_METRICS_CHANGED, resourceId,
+                    ClientEventMeta.ResourceMetricsChanged.builder().changeType(ResourceMetricsChangeType.READ_COUNT).build());
         }
     }
 
@@ -83,6 +90,8 @@ public class ResourceInteractionServiceImpl implements IResourceInteractionServi
             resourceEventPublisher.publishUserMessage(ResourceInteractionMessageBuilder.like(resourceItemEntity, userId));
         }
         log.info("resource like toggled. resourceId={} userId={} wantLiked={}", resourceId, userId, wantLiked);
+        clientEventPublisher.publish(ClientEventType.RESOURCE_METRICS_CHANGED, resourceId,
+                ClientEventMeta.ResourceMetricsChanged.builder().changeType(ResourceMetricsChangeType.LIKE_COUNT).build());
     }
 
     @Override
@@ -100,5 +109,7 @@ public class ResourceInteractionServiceImpl implements IResourceInteractionServi
         }
         log.info("resource rating changed. resourceId={} userId={} oldScore={} newScore={}",
                 resourceId, userId, oldScore, newScore);
+        clientEventPublisher.publish(ClientEventType.RESOURCE_METRICS_CHANGED, resourceId,
+                ClientEventMeta.ResourceMetricsChanged.builder().changeType(ResourceMetricsChangeType.SCORE_CHANGED).build());
     }
 }

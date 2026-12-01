@@ -3,6 +3,8 @@ package com.oriole.wisepen.user.service.impl;
 import cn.hutool.core.util.IdUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.oriole.wisepen.common.core.domain.enums.BusinessDomain;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
 import com.oriole.wisepen.user.api.domain.dto.req.MessagePublishRequest;
 import com.oriole.wisepen.user.api.domain.dto.res.UserTaskStatusResponse;
 import com.oriole.wisepen.user.api.enums.MessageDeliveryScope;
@@ -13,6 +15,7 @@ import com.oriole.wisepen.user.api.enums.UserTaskType;
 import com.oriole.wisepen.user.api.enums.WalletTransactionType;
 import com.oriole.wisepen.user.domain.entity.UserTaskRecordEntity;
 import com.oriole.wisepen.user.mapper.UserTaskRecordMapper;
+import com.oriole.wisepen.user.mq.UserClientEventPublisher;
 import com.oriole.wisepen.user.service.IMessageService;
 import com.oriole.wisepen.user.service.IUserTaskService;
 import com.oriole.wisepen.user.service.IWalletService;
@@ -35,14 +38,17 @@ public class UserTaskServiceImpl implements IUserTaskService {
     private final UserTaskRecordMapper userTaskRecordMapper;
     private final IWalletService walletService;
     private final IMessageService messageService;
+    private final UserClientEventPublisher clientEventPublisher;
     private final Map<UserTaskCode, UserTaskHandler> handlerMap = new EnumMap<>(UserTaskCode.class);
 
     // Spring 会注入所有 UserTaskHandler
     public UserTaskServiceImpl(UserTaskRecordMapper userTaskRecordMapper, IWalletService walletService,
-                               IMessageService messageService, List<UserTaskHandler> handlers) {
+                               IMessageService messageService, UserClientEventPublisher clientEventPublisher,
+                               List<UserTaskHandler> handlers) {
         this.userTaskRecordMapper = userTaskRecordMapper;
         this.walletService = walletService;
         this.messageService = messageService;
+        this.clientEventPublisher = clientEventPublisher;
         for (UserTaskHandler handler : handlers) {
             for (UserTaskCode taskCode : handler.getTaskCodes()) {
                 handlerMap.put(taskCode, handler);
@@ -114,6 +120,8 @@ public class UserTaskServiceImpl implements IUserTaskService {
 
         grantReward(userId, rewardType, rewardAmount, walletTraceId, context.getOperatorId(), taskMeta); // 发放奖励
         publishRewardMessage(userId, taskCode, context, handler, record, reward);
+        clientEventPublisher.publish(ClientEventType.USER_TASK_CHANGED, userId.toString(),
+                ClientEventMeta.UserTaskChanged.builder().taskCode(taskCode.getValue()).build());
         return handler.buildCompletedResponse(userId, taskCode, context, record, reward);
     }
 

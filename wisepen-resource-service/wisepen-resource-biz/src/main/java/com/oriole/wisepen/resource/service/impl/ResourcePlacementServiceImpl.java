@@ -10,12 +10,16 @@ import com.oriole.wisepen.resource.enums.FileOrganizationLogic;
 import com.oriole.wisepen.resource.event.MarketResourceIndexDeleteByResourceAndGroupEvent;
 import com.oriole.wisepen.resource.exception.ResourceError;
 import com.oriole.wisepen.resource.mq.IResourceEventPublisher;
+import com.oriole.wisepen.resource.mq.ResourceClientEventPublisher;
 import com.oriole.wisepen.resource.repository.ResourceItemRepository;
 import com.oriole.wisepen.resource.repository.TagRepository;
 import com.oriole.wisepen.resource.service.IGroupResService;
 import com.oriole.wisepen.resource.service.IResourcePlacementService;
 import com.oriole.wisepen.resource.service.IResourceService;
 import com.oriole.wisepen.resource.service.ITagService;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.ResourceSpaceChangeType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -37,6 +41,7 @@ public class ResourcePlacementServiceImpl implements IResourcePlacementService {
     private final IGroupResService groupResService;
     private final ITagService tagService;
     private final IResourceEventPublisher eventPublisher;
+    private final ResourceClientEventPublisher clientEventPublisher;
     private final IResourceService resourceService;
     private final ApplicationEventPublisher applicationEventPublisher;
 
@@ -52,6 +57,7 @@ public class ResourcePlacementServiceImpl implements IResourcePlacementService {
 
         List<ResourceItemEntity> entities = findValidResourceEntities(resourceIds);
         List<ResourceItemEntity> trashedEntities = new ArrayList<>();
+        Set<String> strippedGroupIds = new LinkedHashSet<>();
         // 检查目标路径是否属于回收站
         boolean isTrashed = tagService.isNodeInTrash(groupId, newPathTagId) != ITagService.TagType.NOT_IN_TRASH;
 
@@ -65,6 +71,10 @@ public class ResourcePlacementServiceImpl implements IResourcePlacementService {
 
             if (isTrashed) {
                 // 移入回收站会卸载除了个人组的所有节点，如果此前有发布到市场，则还需移除市场索引
+                entity.getGroupBinds().stream()
+                        .filter(bind -> !bind.getGroupId().startsWith(ResourceConstants.PERSONAL_GROUP_PREFIX))
+                        .map(GroupTagBind::getGroupId)
+                        .forEach(strippedGroupIds::add);
                 entity.getGroupBinds().stream()
                         .filter(bind -> bind.getMarketSaleInfo() != null)
                         .forEach(bind -> applicationEventPublisher.publishEvent(new MarketResourceIndexDeleteByResourceAndGroupEvent(
@@ -83,6 +93,11 @@ public class ResourcePlacementServiceImpl implements IResourcePlacementService {
         log.info("personal resource path moved. affectedResources={} affectedResourceIds={} groupId={} newPathTagId={} trashed={}",
                 entities.size(), summarizeIds(entities.stream().map(ResourceItemEntity::getResourceId).toList()),
                 groupId, newPathTagId, isTrashed);
+        clientEventPublisher.publish(ClientEventType.USER_RESOURCE_SPACE_CHANGED, userId,
+                ClientEventMeta.ResourceSpaceChanged.builder()
+                        .changeType(isTrashed ? ResourceSpaceChangeType.RESOURCE_TRASHED : ResourceSpaceChangeType.RESOURCE_PATH_CHANGED).resourceIds(resourceIds).targetTagId(newPathTagId).build());
+        strippedGroupIds.forEach(strippedGroupId -> clientEventPublisher.publish(ClientEventType.GROUP_RESOURCE_SPACE_CHANGED, strippedGroupId,
+                ClientEventMeta.ResourceSpaceChanged.builder().changeType(ResourceSpaceChangeType.RESOURCE_UNMOUNTED).resourceIds(resourceIds).build()));
         for (ResourceItemEntity entity : trashedEntities) {
             eventPublisher.publishAclRecalculateEvent(entity.getResourceId(), "STRIP_GROUP_PERMISSION");
         }
@@ -126,6 +141,8 @@ public class ResourcePlacementServiceImpl implements IResourcePlacementService {
         log.info("personal resource normal tags replaced. affectedResources={} affectedResourceIds={} groupId={} normalTagCount={}",
                 entities.size(), summarizeIds(entities.stream().map(ResourceItemEntity::getResourceId).toList()),
                 groupId, normalTagIds == null ? 0 : normalTagIds.size());
+        clientEventPublisher.publish(ClientEventType.USER_RESOURCE_SPACE_CHANGED, userId,
+                ClientEventMeta.ResourceSpaceChanged.builder().changeType(ResourceSpaceChangeType.RESOURCE_TAGS_CHANGED).resourceIds(resourceIds).tagIds(normalTagIds).build());
     }
 
     @Override
@@ -164,6 +181,9 @@ public class ResourcePlacementServiceImpl implements IResourcePlacementService {
                 summarizeIds(entities.stream().map(ResourceItemEntity::getResourceId).toList()),
                 groupId,
                 targetTags.size());
+        clientEventPublisher.publish(ClientEventType.GROUP_RESOURCE_SPACE_CHANGED, groupId,
+                ClientEventMeta.ResourceSpaceChanged.builder()
+                        .changeType(ResourceSpaceChangeType.RESOURCE_MOUNTED).resourceIds(resourceIds).targetTagId(targetTagId).build());
         for (ResourceItemEntity entity : entities) {
             eventPublisher.publishAclRecalculateEvent(entity.getResourceId(), "RESOURCE_TAGS_CHANGED");
         }
@@ -198,6 +218,10 @@ public class ResourcePlacementServiceImpl implements IResourcePlacementService {
                 summarizeIds(entities.stream().map(ResourceItemEntity::getResourceId).toList()),
                 groupId,
                 sourceMap.size());
+        clientEventPublisher.publish(ClientEventType.GROUP_RESOURCE_SPACE_CHANGED, groupId,
+                ClientEventMeta.ResourceSpaceChanged.builder().changeType(ResourceSpaceChangeType.RESOURCE_UNMOUNTED)
+                        .resourceIds(new ArrayList<>(sourceMap.keySet()))
+                        .tagIds(new ArrayList<>(new LinkedHashSet<>(sourceMap.values()))).build());
         for (ResourceItemEntity entity : entities) {
             eventPublisher.publishAclRecalculateEvent(entity.getResourceId(), "RESOURCE_TAGS_CHANGED");
         }
@@ -261,6 +285,10 @@ public class ResourcePlacementServiceImpl implements IResourcePlacementService {
                 summarizeIds(entities.stream().map(ResourceItemEntity::getResourceId).toList()),
                 groupId,
                 sourceMap.size());
+        clientEventPublisher.publish(ClientEventType.GROUP_RESOURCE_SPACE_CHANGED, groupId,
+                ClientEventMeta.ResourceSpaceChanged.builder().changeType(ResourceSpaceChangeType.RESOURCE_MOVED)
+                        .resourceIds(new ArrayList<>(sourceMap.keySet()))
+                        .tagIds(new ArrayList<>(new LinkedHashSet<>(sourceMap.values()))).targetTagId(targetTagId).build());
         for (ResourceItemEntity entity : entities) {
             eventPublisher.publishAclRecalculateEvent(entity.getResourceId(), "RESOURCE_TAGS_CHANGED");
         }

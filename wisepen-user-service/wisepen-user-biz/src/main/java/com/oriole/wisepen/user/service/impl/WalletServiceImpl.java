@@ -11,6 +11,10 @@ import com.baomidou.mybatisplus.core.toolkit.CollectionUtils;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.oriole.wisepen.common.core.domain.PageR;
 import com.oriole.wisepen.resource.feign.RemoteResourceService;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.GroupWalletChangeType;
+import com.oriole.wisepen.system.api.enums.UserWalletChangeType;
 import com.oriole.wisepen.user.api.config.UserProperties;
 import com.oriole.wisepen.user.api.domain.base.UserDisplayBase;
 import com.oriole.wisepen.user.api.domain.dto.req.WalletSettleCoinTradeRequest;
@@ -29,6 +33,7 @@ import com.oriole.wisepen.user.domain.entity.*;
 import com.oriole.wisepen.user.event.GroupTokenConsumeEvent;
 import com.oriole.wisepen.user.exception.UserError;
 import com.oriole.wisepen.user.mapper.*;
+import com.oriole.wisepen.user.mq.UserClientEventPublisher;
 import com.oriole.wisepen.user.service.IDisplayService;
 import com.oriole.wisepen.user.service.IGroupMemberService;
 import com.oriole.wisepen.user.service.IWalletService;
@@ -61,6 +66,7 @@ public class WalletServiceImpl implements IWalletService {
 
     private final RedisCacheManager redisCacheManager;
     private final UserProperties userProperties;
+    private final UserClientEventPublisher clientEventPublisher;
 
     @Override
     // 消费Token
@@ -253,6 +259,7 @@ public class WalletServiceImpl implements IWalletService {
         walletTransactionRecordMapper.insert(record);
 
         groupMapper.update(null, wrapper);
+        publishGroupWalletChanged(groupId, GroupWalletChangeType.BALANCE_CHANGED, null);
     }
 
     @Override
@@ -281,6 +288,7 @@ public class WalletServiceImpl implements IWalletService {
         } else if (updatedBalance <= -userProperties.getAiDebt().getHardLimitTokens()) {
             redisCacheManager.blockUserChat(userId);
         }
+        publishUserWalletChanged(userId, UserWalletChangeType.BALANCE_CHANGED);
     }
 
     @Override
@@ -307,6 +315,9 @@ public class WalletServiceImpl implements IWalletService {
         if (rows == 0) {
             throw new ServiceException(UserError.WALLET_TOKEN_LIMIT_BELOW_USED);
         }
+        publishGroupWalletChanged(req.getGroupId(), GroupWalletChangeType.MEMBER_TOKEN_LIMIT_CHANGED, null);
+        req.getTargetUserIds().forEach(userId ->
+                publishUserWalletChanged(userId, UserWalletChangeType.GROUP_TOKEN_LIMIT_CHANGED));
     }
 
     @Override
@@ -318,6 +329,9 @@ public class WalletServiceImpl implements IWalletService {
                 .setSql("token_balance = token_balance - " + usedToken);
 
         groupMapper.update(null, wrapper);
+        // 用量递增与余额倒削是同一动作的两个结果，分别通知两个变化点
+        publishGroupWalletChanged(groupId, GroupWalletChangeType.BALANCE_CHANGED, null);
+        publishGroupWalletChanged(groupId, GroupWalletChangeType.USAGE_CHANGED, null);
     }
 
     @EventListener
@@ -376,6 +390,8 @@ public class WalletServiceImpl implements IWalletService {
                 .meta(billMeta)
                 .billingDetail(billingDetail).build();
         walletTransactionRecordMapper.insert(record);
+        publishGroupWalletChanged(groupId, GroupWalletChangeType.MEMBER_TOKEN_USAGE_CHANGED, userId);
+        publishUserWalletChanged(userId, UserWalletChangeType.GROUP_TOKEN_USAGE_CHANGED);
         return overageTokenBill;
     }
 
@@ -408,6 +424,7 @@ public class WalletServiceImpl implements IWalletService {
                 .meta(billMeta)
                 .billingDetail(billingDetail).build();
         walletTransactionRecordMapper.insert(record);
+        publishUserWalletChanged(userId, UserWalletChangeType.BALANCE_CHANGED);
     }
 
     @Override
@@ -579,6 +596,17 @@ public class WalletServiceImpl implements IWalletService {
                 .walletBusinessType(WalletBusinessType.COIN)
                 .operatorId(operatorId).meta(meta).build();
         walletTransactionRecordMapper.insert(record);
+        publishUserWalletChanged(userId, UserWalletChangeType.BALANCE_CHANGED);
+    }
+
+    private void publishUserWalletChanged(Long userId, UserWalletChangeType changeType) {
+        clientEventPublisher.publish(ClientEventType.USER_WALLET_CHANGED, userId.toString(),
+                ClientEventMeta.UserWalletChanged.builder().changeType(changeType).build());
+    }
+
+    private void publishGroupWalletChanged(Long groupId, GroupWalletChangeType changeType, Long memberUserId) {
+        clientEventPublisher.publish(ClientEventType.GROUP_WALLET_CHANGED, groupId.toString(),
+                ClientEventMeta.GroupWalletChanged.builder().changeType(changeType).memberUserId(memberUserId == null ? null : memberUserId.toString()).build());
     }
 
     @Override

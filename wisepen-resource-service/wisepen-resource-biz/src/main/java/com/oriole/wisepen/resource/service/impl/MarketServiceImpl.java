@@ -21,10 +21,15 @@ import com.oriole.wisepen.resource.event.MarketResourceIndexDeleteByVersionEvent
 import com.oriole.wisepen.resource.event.MarketResourceIndexUpsertEvent;
 import com.oriole.wisepen.resource.exception.ResourceError;
 import com.oriole.wisepen.resource.mq.IResourceEventPublisher;
+import com.oriole.wisepen.resource.mq.ResourceClientEventPublisher;
 import com.oriole.wisepen.resource.repository.MarketOrderRepository;
 import com.oriole.wisepen.resource.repository.ResourceItemRepository;
 import com.oriole.wisepen.resource.service.IMarketService;
 import com.oriole.wisepen.resource.service.IResourceService;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.MarketChangeType;
+import com.oriole.wisepen.system.api.enums.ResourceAccessChangeType;
 import com.oriole.wisepen.user.api.domain.base.GroupDisplayBase;
 import com.oriole.wisepen.user.api.domain.dto.req.WalletSettleCoinTradeRequest;
 import com.oriole.wisepen.user.api.feign.RemoteUserService;
@@ -53,6 +58,7 @@ public class MarketServiceImpl implements IMarketService {
     private final MarketOrderRepository marketOrderRepository;
     private final ResourceItemRepository resourceItemRepository;
     private final IResourceEventPublisher resourceEventPublisher;
+    private final ResourceClientEventPublisher clientEventPublisher;
     private final RemoteUserService remoteUserService;
     private final RemoteWalletService remoteWalletService;
     private final ApplicationEventPublisher applicationEventPublisher;
@@ -153,6 +159,7 @@ public class MarketServiceImpl implements IMarketService {
 
         log.info("market sale info submitted. resourceId={} marketGroupId={} offerVersion={}",
                 resource.getResourceId(), marketGroupId, request.getOfferVersion());
+        publishMarketChanged(resource.getResourceId(), MarketChangeType.SALE_SUBMITTED, marketSaleInfo);
     }
 
     @Override
@@ -177,6 +184,7 @@ public class MarketServiceImpl implements IMarketService {
         applicationEventPublisher.publishEvent(new MarketResourceIndexUpsertEvent(
                 resource.getResourceId(), marketGroupId));
         log.info("market sale info off-shelved. resourceId={} marketGroupId={}", resource.getResourceId(), marketGroupId);
+        publishMarketChanged(resource.getResourceId(), MarketChangeType.OFF_SHELVED, marketSaleInfo);
     }
 
     @Override
@@ -224,6 +232,7 @@ public class MarketServiceImpl implements IMarketService {
 
         log.info("market sale info audited. resourceId={} operatorId={} marketGroupId={} status={} offerVersion={}",
                 resource.getResourceId(), operatorId, marketGroupId, request.getStatus(), marketSaleInfo.getOfferVersion());
+        publishMarketChanged(resource.getResourceId(), MarketChangeType.AUDITED, marketSaleInfo);
     }
 
     @Override
@@ -289,6 +298,13 @@ public class MarketServiceImpl implements IMarketService {
 
         log.info("market order created. orderId={} resourceId={} marketGroupId={} buyerId={} grantedActionsMask={} offerVersion={}",
                 saved.getOrderId(), resource.getResourceId(), marketGroupId, buyerId, marketSaleTier.getGrantedActionsMask() , marketSaleInfo.getOfferVersion());
+        publishMarketChanged(resource.getResourceId(), MarketChangeType.PURCHASED, marketSaleInfo);
+        clientEventPublisher.publish(ClientEventType.USER_RESOURCE_ACCESS_CHANGED, buyerId,
+                ClientEventMeta.UserResourceAccessChanged.builder()
+                        .resourceId(resource.getResourceId())
+                        .changeType(ResourceAccessChangeType.GRANTED)
+                        .changedActions(offerGrantedActions.stream().map(Enum::name).toList())
+                        .build());
         return BeanUtil.copyProperties(saved, MarketOrderResponse.class);
     }
 
@@ -302,6 +318,15 @@ public class MarketServiceImpl implements IMarketService {
                 .map(entity -> BeanUtil.copyProperties(entity, MarketOrderResponse.class))
                 .toList());
         return pageR;
+    }
+
+    private void publishMarketChanged(String resourceId, MarketChangeType changeType, MarketSaleInfo marketSaleInfo) {
+        clientEventPublisher.publish(ClientEventType.RESOURCE_MARKET_CHANGED, resourceId,
+                ClientEventMeta.ResourceMarketChanged.builder()
+                        .changeType(changeType)
+                        .newStatus(marketSaleInfo.getStatus() == null ? null : marketSaleInfo.getStatus().getValue())
+                        .offerVersion(marketSaleInfo.getOfferVersion())
+                        .build());
     }
 
     private MarketSaleInfo getmarketSaleInfo(ResourceItemEntity resource, String marketGroupId) {

@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.oriole.wisepen.common.core.domain.PageR;
 import com.oriole.wisepen.common.core.exception.ServiceException;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
 import com.oriole.wisepen.user.api.config.UserProperties;
 import com.oriole.wisepen.user.api.domain.dto.req.MessagePublishRequest;
 import com.oriole.wisepen.user.api.domain.dto.res.MessageInfoResponse;
@@ -23,6 +24,7 @@ import com.oriole.wisepen.user.mapper.GroupMapper;
 import com.oriole.wisepen.user.mapper.MessageMapper;
 import com.oriole.wisepen.user.mapper.MessageRecipientMapper;
 import com.oriole.wisepen.user.mapper.UserMapper;
+import com.oriole.wisepen.user.mq.UserClientEventPublisher;
 import com.oriole.wisepen.user.service.IMessageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -39,6 +41,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import static com.oriole.wisepen.system.api.constant.ClientEventChannelConstants.ALL_USERS;
+
 @Service
 @RequiredArgsConstructor
 public class MessageServiceImpl implements IMessageService {
@@ -48,6 +52,7 @@ public class MessageServiceImpl implements IMessageService {
     private final UserMapper userMapper;
     private final GroupMapper groupMapper;
     private final UserProperties userProperties;
+    private final UserClientEventPublisher clientEventPublisher;
 
     private static final Pattern USER_PLACEHOLDER_PATTERN = Pattern.compile("\\{\\{USER:(\\d+)}}");
     private static final Pattern GROUP_PLACEHOLDER_PATTERN = Pattern.compile("\\{\\{GROUP:(\\d+)}}");
@@ -113,6 +118,7 @@ public class MessageServiceImpl implements IMessageService {
         messageMapper.insert(message);
 
         if (MessageDeliveryScope.ALL_USERS.equals(message.getDeliveryScope())) {
+            clientEventPublisher.publish(ClientEventType.USER_INBOX_CHANGED, ALL_USERS, null);
             return; // ALL_USERS 消息为懒加载，无需后续处理
         }
 
@@ -128,6 +134,8 @@ public class MessageServiceImpl implements IMessageService {
         }
         // 批量插入
         messageRecipientMapper.insertBatch(recipients);
+        receiverUserIds.forEach(receiverUserId -> clientEventPublisher.publish(
+                ClientEventType.USER_INBOX_CHANGED, receiverUserId.toString(), null));
     }
 
     @Override
@@ -239,6 +247,7 @@ public class MessageServiceImpl implements IMessageService {
                 .isNull(MessageRecipientEntity::getReadTime)
                 .set(MessageRecipientEntity::getReadTime, LocalDateTime.now());
         messageRecipientMapper.update(null, wrapper);
+        clientEventPublisher.publish(ClientEventType.USER_INBOX_CHANGED, userId.toString(), null);
     }
 
     @Override
@@ -250,6 +259,7 @@ public class MessageServiceImpl implements IMessageService {
                 .isNull(MessageRecipientEntity::getReadTime)
                 .set(MessageRecipientEntity::getReadTime, LocalDateTime.now());
         messageRecipientMapper.update(null, wrapper);
+        clientEventPublisher.publish(ClientEventType.USER_INBOX_CHANGED, userId.toString(), null);
     }
 
     @Override
@@ -260,6 +270,7 @@ public class MessageServiceImpl implements IMessageService {
                 .isNull(MessageRecipientEntity::getDeleteTime)
                 .set(MessageRecipientEntity::getDeleteTime, LocalDateTime.now());
         messageRecipientMapper.update(null, wrapper);
+        clientEventPublisher.publish(ClientEventType.USER_INBOX_CHANGED, userId.toString(), null);
     }
 
     private void syncAllUserMessages(Long userId) {

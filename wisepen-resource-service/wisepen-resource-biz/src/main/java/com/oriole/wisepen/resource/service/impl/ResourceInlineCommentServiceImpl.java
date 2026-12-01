@@ -22,9 +22,13 @@ import com.oriole.wisepen.resource.exception.ResourceError;
 import com.oriole.wisepen.resource.repository.CustomResourceInlineCommentRepository;
 import com.oriole.wisepen.resource.repository.ResourceInlineCommentRepository;
 import com.oriole.wisepen.resource.mq.IResourceEventPublisher;
+import com.oriole.wisepen.resource.mq.ResourceClientEventPublisher;
 import com.oriole.wisepen.resource.service.IResourceInlineCommentService;
 import com.oriole.wisepen.resource.service.IResourceService;
 import com.oriole.wisepen.resource.service.assembler.ResourceInteractionMessageBuilder;
+import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
+import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.InlineCommentChangeType;
 import com.oriole.wisepen.user.api.domain.base.UserDisplayBase;
 import com.oriole.wisepen.user.api.feign.RemoteUserService;
 import lombok.RequiredArgsConstructor;
@@ -52,6 +56,7 @@ public class ResourceInlineCommentServiceImpl implements IResourceInlineCommentS
     private final CustomResourceInlineCommentRepository customInlineCommentRepository;
     private final RemoteUserService remoteUserService;
     private final IResourceEventPublisher resourceEventPublisher;
+    private final ResourceClientEventPublisher clientEventPublisher;
 
     @Override
     public String createInlineComment(InlineCommentCreateRequest request,
@@ -85,6 +90,10 @@ public class ResourceInlineCommentServiceImpl implements IResourceInlineCommentS
         }
 
         log.info("inline comment created. resourceId={} inlineCommentId={} creatorId={}", resourceId, inlineComment.getInlineCommentId(), operatorUserId);
+        clientEventPublisher.publish(ClientEventType.RESOURCE_INLINE_COMMENT_CHANGED, resourceId,
+                ClientEventMeta.ResourceInlineCommentChanged.builder().changeType(InlineCommentChangeType.CREATED)
+                        .inlineCommentId(inlineComment.getInlineCommentId()).itemId(commentItem.getItemId())
+                        .contentVersion(request.getContentVersion()).build());
         return inlineComment.getInlineCommentId();
     }
 
@@ -112,6 +121,10 @@ public class ResourceInlineCommentServiceImpl implements IResourceInlineCommentS
         }
 
         log.info("inline comment item created. resourceId={} inlineCommentId={} itemId={} authorId={}", resourceId, request.getInlineCommentId(), commentItem.getItemId(), operatorUserId);
+        clientEventPublisher.publish(ClientEventType.RESOURCE_INLINE_COMMENT_CHANGED, resourceId,
+                ClientEventMeta.ResourceInlineCommentChanged.builder().changeType(InlineCommentChangeType.ITEM_ADDED)
+                        .inlineCommentId(request.getInlineCommentId()).itemId(commentItem.getItemId())
+                        .contentVersion(request.getContentVersion()).build());
         return commentItem.getItemId();
     }
 
@@ -136,6 +149,10 @@ public class ResourceInlineCommentServiceImpl implements IResourceInlineCommentS
                 request.getContent(), request.getImageUrls(), request.getMentionUserIds());
         log.info("inline comment item updated. resourceId={} inlineCommentId={} itemId={} operatorUserId={}",
                 resourceId, request.getInlineCommentId(), request.getItemId(), operatorUserId);
+        clientEventPublisher.publish(ClientEventType.RESOURCE_INLINE_COMMENT_CHANGED, resourceId,
+                ClientEventMeta.ResourceInlineCommentChanged.builder().changeType(InlineCommentChangeType.ITEM_UPDATED)
+                        .inlineCommentId(request.getInlineCommentId()).itemId(request.getItemId())
+                        .contentVersion(request.getContentVersion()).build());
     }
 
     @Override
@@ -171,6 +188,10 @@ public class ResourceInlineCommentServiceImpl implements IResourceInlineCommentS
         }
         log.info("inline comment item reaction set. resourceId={} inlineCommentId={} itemId={} operatorUserId={} emojiId={}",
                 resourceId, request.getInlineCommentId(), request.getItemId(), operatorUserId, request.getEmojiId());
+        clientEventPublisher.publish(ClientEventType.RESOURCE_INLINE_COMMENT_CHANGED, resourceId,
+                ClientEventMeta.ResourceInlineCommentChanged.builder().changeType(InlineCommentChangeType.REACTION_CHANGED)
+                        .inlineCommentId(request.getInlineCommentId()).itemId(request.getItemId())
+                        .contentVersion(request.getContentVersion()).build());
     }
 
     @Override
@@ -192,6 +213,10 @@ public class ResourceInlineCommentServiceImpl implements IResourceInlineCommentS
         customInlineCommentRepository.setItemReactions(resourceId, request.getInlineCommentId(), request.getItemId(), operatorUserId, reactions);
         log.info("inline comment item reaction deleted. resourceId={} inlineCommentId={} itemId={} operatorUserId={} emojiId={}",
                 resourceId, request.getInlineCommentId(), request.getItemId(), operatorUserId, request.getEmojiId());
+        clientEventPublisher.publish(ClientEventType.RESOURCE_INLINE_COMMENT_CHANGED, resourceId,
+                ClientEventMeta.ResourceInlineCommentChanged.builder().changeType(InlineCommentChangeType.REACTION_CHANGED)
+                        .inlineCommentId(request.getInlineCommentId()).itemId(request.getItemId())
+                        .contentVersion(request.getContentVersion()).build());
     }
 
     @Override
@@ -219,6 +244,9 @@ public class ResourceInlineCommentServiceImpl implements IResourceInlineCommentS
         }
         log.info("inline comment item deleted. resourceId={} inlineCommentId={} itemId={} operatorUserId={}",
                 resourceId, request.getInlineCommentId(), request.getItemId(), operatorUserId);
+        clientEventPublisher.publish(ClientEventType.RESOURCE_INLINE_COMMENT_CHANGED, resourceId,
+                ClientEventMeta.ResourceInlineCommentChanged.builder().changeType(InlineCommentChangeType.ITEM_DELETED)
+                        .inlineCommentId(request.getInlineCommentId()).itemId(request.getItemId()).build());
     }
 
     @Override
@@ -247,6 +275,11 @@ public class ResourceInlineCommentServiceImpl implements IResourceInlineCommentS
 
         log.info("inline comment resolved. resourceId={} inlineCommentId={} operatorUserId={}",
                 resourceId, request.getInlineCommentId(), operatorUserId);
+        clientEventPublisher.publish(ClientEventType.RESOURCE_INLINE_COMMENT_CHANGED, resourceId,
+                ClientEventMeta.ResourceInlineCommentChanged.builder()
+                        .changeType(request.isResolved() ? InlineCommentChangeType.RESOLVED : InlineCommentChangeType.UNRESOLVED)
+                        .inlineCommentId(request.getInlineCommentId())
+                        .contentVersion(request.getContentVersion()).build());
     }
 
     @Override
