@@ -35,3 +35,16 @@ wisepen:
     title: 系统服务 API
     version: 1.0.0
     description: WisePen 系统邮件、日志与用户反馈接口
+
+springwolf:
+  plugin:
+    kafka:
+      scanner:
+        kafka-listener:
+          enabled: false
+  docket:
+    base-package: com.oriole.wisepen.system
+    info:
+      title: 系统服务 Kafka Events
+      version: 1.0.0
+      description: 客户端状态失效事件相关 Kafka 消息契约
