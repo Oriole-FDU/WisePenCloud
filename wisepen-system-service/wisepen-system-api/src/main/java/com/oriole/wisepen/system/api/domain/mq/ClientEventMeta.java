@@ -1,5 +1,17 @@
 package com.oriole.wisepen.system.api.domain.mq;
 
+import com.oriole.wisepen.system.api.enums.CommentChangeType;
+import com.oriole.wisepen.system.api.enums.FavoriteChangeType;
+import com.oriole.wisepen.system.api.enums.GroupConfigChangeType;
+import com.oriole.wisepen.system.api.enums.GroupWalletChangeType;
+import com.oriole.wisepen.system.api.enums.InlineCommentChangeType;
+import com.oriole.wisepen.system.api.enums.MarketChangeType;
+import com.oriole.wisepen.system.api.enums.MembershipChangeType;
+import com.oriole.wisepen.system.api.enums.ResourceAccessChangeType;
+import com.oriole.wisepen.system.api.enums.ResourceEntityChangeType;
+import com.oriole.wisepen.system.api.enums.ResourceMetricsChangeType;
+import com.oriole.wisepen.system.api.enums.ResourceSpaceChangeType;
+import com.oriole.wisepen.system.api.enums.UserWalletChangeType;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -20,7 +32,7 @@ public final class ClientEventMeta {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ResourceSpaceChanged {
-        private String changeType;
+        private ResourceSpaceChangeType changeType;
         private List<String> resourceIds;
         private List<String> tagIds;
         private String sourceTagId;
@@ -33,7 +45,7 @@ public final class ClientEventMeta {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class FavoriteChanged {
-        private String changeType;
+        private FavoriteChangeType changeType;
         private String resourceId;
         private String collectionId;
     }
@@ -43,7 +55,7 @@ public final class ClientEventMeta {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class UserGroupMembershipChanged {
-        private String changeType;
+        private MembershipChangeType changeType;
         private String groupId;
     }
 
@@ -53,7 +65,7 @@ public final class ClientEventMeta {
     @AllArgsConstructor
     public static class UserResourceAccessChanged {
         private String resourceId;
-        private String changeType;
+        private ResourceAccessChangeType changeType;
         private List<String> changedActions;
     }
 
@@ -61,8 +73,24 @@ public final class ClientEventMeta {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    public static class UserTaskChanged {
+        private String taskCode;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class UserWalletChanged {
+        private UserWalletChangeType changeType;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class GroupMembershipChanged {
-        private String changeType;
+        private MembershipChangeType changeType;
         private String memberUserId;
         private String oldRole;
         private String newRole;
@@ -73,7 +101,7 @@ public final class ClientEventMeta {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class GroupResourceAccessChanged {
-        private String changeType;
+        private ResourceAccessChangeType changeType;
         private List<String> resourceIds;
         private Boolean fullInvalidation;
     }
@@ -83,7 +111,16 @@ public final class ClientEventMeta {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class GroupConfigChanged {
-        private List<String> changedFields;
+        private GroupConfigChangeType changeType;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class GroupWalletChanged {
+        private GroupWalletChangeType changeType;
+        private String memberUserId;
     }
 
     @Data
@@ -91,8 +128,7 @@ public final class ClientEventMeta {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ResourceEntityChanged {
-        private String changeType;
-        private List<String> changedFields;
+        private ResourceEntityChangeType changeType;
     }
 
     @Data
@@ -109,7 +145,7 @@ public final class ClientEventMeta {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ResourceMetricsChanged {
-        private List<String> changedFields;
+        private ResourceMetricsChangeType changeType;
     }
 
     @Data
@@ -117,7 +153,7 @@ public final class ClientEventMeta {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ResourceCommentChanged {
-        private String changeType;
+        private CommentChangeType changeType;
         private String commentId;
         private String rootCommentId;
     }
@@ -127,7 +163,7 @@ public final class ClientEventMeta {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ResourceInlineCommentChanged {
-        private String changeType;
+        private InlineCommentChangeType changeType;
         private String inlineCommentId;
         private Integer contentVersion;
         private String itemId;
@@ -138,7 +174,7 @@ public final class ClientEventMeta {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ResourceMarketChanged {
-        private String changeType;
+        private MarketChangeType changeType;
         private String newStatus;
         private Integer offerVersion;
     }
@@ -148,6 +184,6 @@ public final class ClientEventMeta {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ResourceAccessChanged {
-        private String changeType;
+        private ResourceAccessChangeType changeType;
     }
 }

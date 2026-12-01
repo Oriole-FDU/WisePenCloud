@@ -15,6 +15,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
+import static com.oriole.wisepen.system.api.constant.ClientEventChannelConstants.ALL_USERS;
+
 /**
  * 当前 system 实例持有的 SSE 连接注册表
  *
@@ -38,6 +40,7 @@ public class ClientEventConnectionRegistry {
         SseEmitter emitter = new SseEmitter(0L);
         Connection connection = new Connection(connectionId, userId.toString(), emitter);
         connection.channels.add(channel(ClientEventChannelType.USER, userId.toString()));
+        connection.channels.add(channel(ClientEventChannelType.USER, ALL_USERS));
         groupIds.forEach(groupId -> connection.channels.add(channel(ClientEventChannelType.GROUP, groupId.toString())));
         connections.put(connectionId, connection);
 

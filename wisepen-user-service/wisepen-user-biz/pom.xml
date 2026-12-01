@@ -36,6 +36,11 @@
             <artifactId>wisepen-common-log</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <dependency>
+            <groupId>com.oriole</groupId>
+            <artifactId>wisepen-system-api</artifactId>
+            <version>${project.version}</version>
+        </dependency>
 
         <!--云原生基础包-->
         <dependency>

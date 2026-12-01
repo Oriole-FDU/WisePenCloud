@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
 import com.oriole.wisepen.system.api.domain.mq.ClientStateChangedMessage;
 import com.oriole.wisepen.system.api.enums.ClientEventType;
+import com.oriole.wisepen.system.api.enums.MembershipChangeType;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -83,9 +84,9 @@ public class ClientEventRedisBus {
         if (event.getEventType() == ClientEventType.USER_GROUP_MEMBERSHIP_CHANGED && event.getMeta() != null) {
             ClientEventMeta.UserGroupMembershipChanged meta = objectMapper.convertValue(
                     event.getMeta(), ClientEventMeta.UserGroupMembershipChanged.class);
-            if ("JOINED".equals(meta.getChangeType())) {
+            if (MembershipChangeType.JOINED == meta.getChangeType()) {
                 registry.addGroupSubscription(event.getChannelId(), meta.getGroupId());
-            } else if ("REMOVED".equals(meta.getChangeType())) {
+            } else if (MembershipChangeType.REMOVED == meta.getChangeType()) {
                 registry.removeGroupSubscription(event.getChannelId(), meta.getGroupId());
             }
         }
