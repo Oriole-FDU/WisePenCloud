@@ -12,6 +12,7 @@ import java.util.List;
 @Data
 public class TagTreeResponse extends TagInfoPermissionBase {
     private String tagId;
+    private boolean courseOutlineRoot;
     private String parentId;
     private UserDisplayBase creatorInfo;
     private List<ResourceAction> grantedActions;

@@ -8,6 +8,7 @@ public enum ResourceSubject implements IBusinessSubject {
     TAG_NODE,
     TAG_PATH_NODE,
     TAG_TREE,
+    COURSE_OUTLINE,
     RESOURCE,
     RESOURCE_TAG,
     FILE_ORG_LOGIC,

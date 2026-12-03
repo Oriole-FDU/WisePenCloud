@@ -35,6 +35,15 @@ public enum ResourceError implements IResult {
     CANNOT_MOVE_TAG_NODE_TO_DESCENDANT(5322, new ResultKey(BusinessDomain.RESOURCE, ResourceSubject.TAG_TREE, ErrorReason.UNSUPPORTED), "不能将标签节点移动到其子孙节点之下"),
     CANNOT_OPERATE_ANCESTOR_DESCENDANT_TAG_NODES(5323, new ResultKey(BusinessDomain.RESOURCE, ResourceSubject.TAG_TREE, ErrorReason.UNSUPPORTED), "不能批量操作互为祖先和子孙的标签节点"),
 
+    COURSE_OUTLINE_ROOT_PROTECTED(5324, new ResultKey(BusinessDomain.RESOURCE, ResourceSubject.COURSE_OUTLINE, ErrorReason.NOT_ALLOWED), "此操作会影响课程大纲根节点"),
+    COURSE_OUTLINE_WRITE_BUSY(5325, new ResultKey(BusinessDomain.RESOURCE, ResourceSubject.COURSE_OUTLINE, ErrorReason.LOCKED), "小组内容正在更新，请重试"),
+    COURSE_OUTLINE_GROUP_UNAVAILABLE(5326, new ResultKey(BusinessDomain.RESOURCE, ResourceSubject.COURSE_OUTLINE, ErrorReason.FAILED), "无法确认课程大纲根节点，请重试"),
+    COURSE_OUTLINE_ROOT_INVALID(5327, new ResultKey(BusinessDomain.RESOURCE, ResourceSubject.COURSE_OUTLINE, ErrorReason.INVALID), "大纲根节点必须是本组的顶层普通标签"),
+
+    COURSE_OUTLINE_EDIT_CONFLICT(5328, new ResultKey(BusinessDomain.RESOURCE, ResourceSubject.COURSE_OUTLINE, ErrorReason.CONFLICT), "挂载或排序已变更，请确认最新结果后重新编辑"),
+    COURSE_OUTLINE_EDIT_INVALID(5329, new ResultKey(BusinessDomain.RESOURCE, ResourceSubject.COURSE_OUTLINE, ErrorReason.INVALID), "只能编辑课程大纲内的章节挂载及顺序"),
+    COURSE_OUTLINE_SORT_PENDING(5330, new ResultKey(BusinessDomain.RESOURCE, ResourceSubject.COURSE_OUTLINE, ErrorReason.EXTERNAL_FAILED), "排序尚未保存，请重试"),
+
     // 资源相关异常
     RESOURCE_NOT_FOUND(5411, new ResultKey(BusinessDomain.RESOURCE, ResourceSubject.RESOURCE, ErrorReason.NOT_FOUND),"资源不存在"),
     RESOURCE_PERMISSION_DENIED(5421, new ResultKey(BusinessDomain.RESOURCE, ResourceSubject.RESOURCE, ErrorReason.PERMISSION_DENIED),"无权访问或操作该资源"),

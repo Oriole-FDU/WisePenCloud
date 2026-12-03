@@ -200,7 +200,7 @@ public class ResourceItemController {
             description = """
                     - 用途：按个人空间或小组空间分页查询当前用户可见的资源列表。
                     - 请求：groupId 为空时查询当前用户个人资源空间，非空时查询指定小组空间；tagIds 为空表示查询该空间下全部可见资源，非空时按 tagQueryLogicMode 进行多标签筛选；includeMyInteraction 控制是否补充当前用户交互状态；resourceType、page、size、sortBy、sortDir 控制类型过滤、分页和排序，size 最大为 100。
-                    - 约束：当前用户必须已登录；查询小组空间时必须属于目标小组；page 不能小于 1；size 不能超过 100；排序字段、标签组合逻辑和资源类型必须合法。
+                    - 约束：当前用户必须已登录；查询小组空间时必须属于目标小组；page 不能小于 1；size 不能超过 100；排序字段、标签组合逻辑和资源类型必须合法；TAG_RESOURCE_ORDER 要求提供一个标签 ID。
                     - 处理：个人空间默认排除个人回收站体系下的资源，除非显式传入回收站内标签；小组空间按当前用户在小组中的角色和资源 ACL 查询具备 DISCOVER 的资源；批量补充 ownerInfo、按组分隔的 tagBinds、currentActions 和互动统计；按需批量补充当前用户交互状态；tagBinds.primaryTagId 表示对应组内物理位置主标签；当前 groupId 下的 marketOffers（买家仅见已审核通过且在售条目，资源所有者与小组管理员可见全部）；仅资源所有者返回 overrideGrantedActions 与 specifiedUsersGrantedActions；不返回当前用户无权发现的资源。
                     - 失败：未登录 -> PermissionError.NOT_LOGIN；当前用户不属于目标小组 -> PermissionError.PERMISSION_DENIED。
                     - 响应：返回分页资源列表、总数，以及当前页资源的完整列表态 ResourceItemResponse。

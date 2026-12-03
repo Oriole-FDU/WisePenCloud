@@ -11,7 +11,8 @@ public enum ResourceSortBy {
     UPDATE_TIME(1, "UPDATE_TIME", "updateTime"),
     CREATE_TIME(2, "CREATE_TIME", "createTime"),
     NAME(3, "NAME", "resourceName"),
-    SIZE(4, "SIZE", "size");
+    SIZE(4, "SIZE", "size"),
+    TAG_RESOURCE_ORDER(5, "TAG_RESOURCE_ORDER", "updateTime");
 
     private final int code;
 

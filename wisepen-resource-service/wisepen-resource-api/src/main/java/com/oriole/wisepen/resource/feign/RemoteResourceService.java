@@ -38,6 +38,12 @@ public interface RemoteResourceService {
     @PostMapping("/internal/resource/ensurePersonalFolder")
     R<String> ensurePersonalFolder(@RequestBody PersonalFolderEnsureReqDTO dto);
 
+    @PostMapping("/internal/resource/ensureCourseOutlineRoot")
+    R<String> ensureCourseOutlineRoot(@RequestParam("groupId") Long groupId, @RequestParam("creatorId") Long creatorId);
+
+    @PostMapping("/internal/resource/reserveCourseOutlineRoot")
+    R<Void> reserveCourseOutlineRoot(@RequestParam("groupId") Long groupId, @RequestParam("tagId") String tagId);
+
     @PostMapping("/internal/resource/dissolveGroup")
     R<Void> dissolveGroup(@RequestParam("groupId") Long groupId);
 

@@ -15,4 +15,5 @@ public class TagUpdateRequest extends TagInfoPermissionBase {
     @NotBlank(message = ResourceValidationMsg.TAG_ID_NOT_BLANK)
     private String targetTagId;
     private List<ResourceAction> grantedActions;
+    private Long sortOrder;
 }

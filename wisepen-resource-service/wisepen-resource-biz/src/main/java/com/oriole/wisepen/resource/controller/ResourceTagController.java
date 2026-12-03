@@ -76,7 +76,7 @@ public class ResourceTagController {
             summary = "更新标签",
             description = """
                     - 用途：维护标签名称、资源可见性规则、资源挂载权限和标签默认动作配置。
-                    - 请求：targetTagId 指定目标标签；groupId 确定标签空间；tagName、权限范围、指定用户和 grantedActions 表达本次要更新的配置。
+                    - 请求：targetTagId 指定目标标签；groupId 确定标签空间；tagName、权限范围、指定用户和 grantedActions 表达本次要更新的配置；sortOrder 单独更新标签顺序。
                     - 约束：小组空间写入要求当前用户是 OWNER 或 ADMIN；目标标签必须存在且不在回收站中；系统根节点和回收站节点不能修改；个人标签不能设置可见性或挂载权限；新名称不能使用保留名称且不能与同级标签重名。
                     - 处理：更新标签基本信息和权限配置，isPath 始终不允许由本接口改变；小组标签权限发生变化时通知挂载在该标签及其子孙标签下的资源重新计算 ACL；不移动标签位置。
                     - 失败：未登录 -> PermissionError.NOT_LOGIN；小组写入权限不足 -> PermissionError.PERMISSION_DENIED；标签不存在 -> ResourceError.TAG_NODE_NOT_FOUND；系统标签被修改 -> ResourceError.CANNOT_MODIFY_SYSTEM_TAG_PATH_NODE；个人标签设置权限 -> ResourceError.CANNOT_SET_TAG_NODE_VISIBILITY；同级重名 -> ResourceError.TAG_NODE_NAME_CONFLICT；使用系统保留名称 -> ResourceError.CANNOT_USE_RESERVED_TAG_PATH_NODE_NAME；回收站内标签被修改 -> ResourceError.CANNOT_OPERATE_TRASHED_TAG_PATH_NODE。

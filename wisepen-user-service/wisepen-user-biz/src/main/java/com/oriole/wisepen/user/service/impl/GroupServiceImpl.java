@@ -33,6 +33,11 @@ import com.oriole.wisepen.resource.feign.RemoteResourceService;
 import com.oriole.wisepen.user.service.IGroupMemberService;
 import com.oriole.wisepen.user.service.IGroupService;
 import com.oriole.wisepen.user.service.IWalletService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.oriole.wisepen.common.core.domain.R;
+import com.oriole.wisepen.user.api.domain.base.CourseOutlineMetadata;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -47,6 +52,7 @@ import java.util.stream.Collectors;
 public class GroupServiceImpl implements IGroupService {
 
     private final GroupMapper groupMapper;
+    private final ObjectMapper objectMapper;
     private final GroupMemberMapper groupMemberMapper;
     private final IGroupMemberService groupMemberService;
     private final IWalletService walletService;
@@ -72,6 +78,10 @@ public class GroupServiceImpl implements IGroupService {
 
     @Override
     public Long createGroup(GroupCreateRequest req, Long userId) {
+        ObjectNode meta = CourseOutlineMetadata.course(CourseOutlineMetadata.object(objectMapper, req.getGroupMetaInfo()));
+        if (meta != null && meta.has(CourseOutlineMetadata.ROOT_ID)) {
+            throw new ServiceException(UserError.GROUP_OUTLINE_ROOT_INVALID);
+        }
         GroupEntity group = GroupEntity.builder()
                 .ownerId(userId)
                 .inviteCode(IdUtil.fastSimpleUUID().substring(0, 8))
@@ -87,7 +97,48 @@ public class GroupServiceImpl implements IGroupService {
     }
 
     @Override
+    @Transactional
     public void updateGroup(GroupUpdateRequest req) {
+        GroupEntity current = groupMapper.lockById(req.getGroupId());
+        if (current == null) throw new ServiceException(UserError.GROUP_NOT_EXIST);
+
+        GroupType type = req.getGroupType() == null ? current.getGroupType() : req.getGroupType();
+        String registered = CourseOutlineMetadata.registeredRootId(objectMapper, current);
+        ObjectNode meta = CourseOutlineMetadata.object(objectMapper,
+                req.getGroupMetaInfo() == null ? current.getGroupMetaInfo() : req.getGroupMetaInfo());
+        ObjectNode course = CourseOutlineMetadata.course(meta);
+        if (registered != null) {
+            if (meta != null && meta.get("course") instanceof ObjectNode patch && !patch.has("schema")) {
+                patch.put("schema", CourseOutlineMetadata.SCHEMA);
+                course = patch;
+            }
+            if (req.getGroupMetaInfo() != null && meta != null && !meta.has("course")) {
+                ObjectNode oldCourse = CourseOutlineMetadata.course(
+                        CourseOutlineMetadata.object(objectMapper, current.getGroupMetaInfo()));
+                meta.set("course", oldCourse);
+                course = oldCourse;
+            }
+            if (type != GroupType.ADVANCED_GROUP || (req.getGroupMetaInfo() != null && course == null)
+                    || (course != null && course.has(CourseOutlineMetadata.ROOT_ID)
+                        && !registered.equals(CourseOutlineMetadata.rootId(course)))) {
+                throw new ServiceException(UserError.GROUP_OUTLINE_ROOT_IMMUTABLE);
+            }
+            if (req.getGroupMetaInfo() != null && course != null) {
+                course.put(CourseOutlineMetadata.ROOT_ID, registered);
+                req.setGroupMetaInfo(meta.toString());
+            }
+        } else if (course != null && course.has(CourseOutlineMetadata.ROOT_ID)
+                && (req.getGroupMetaInfo() != null || type == GroupType.ADVANCED_GROUP)) {
+            String requested = CourseOutlineMetadata.rootId(course);
+            if (type != GroupType.ADVANCED_GROUP || requested == null) {
+                throw new ServiceException(UserError.GROUP_OUTLINE_ROOT_INVALID);
+            }
+            R<Void> reserved = remoteResourceService.reserveCourseOutlineRoot(req.getGroupId(), requested);
+            if (reserved == null || !Integer.valueOf(200).equals(reserved.getCode())) {
+                throw new ServiceException(UserError.GROUP_OUTLINE_ROOT_INVALID);
+            }
+        }
+
         GroupEntity group = BeanUtil.copyProperties(req, GroupEntity.class);
         group.setUpdateTime(LocalDateTime.now());
         int rows = groupMapper.updateById(group);
