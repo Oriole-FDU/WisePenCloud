@@ -2,7 +2,6 @@ package com.oriole.wisepen.questionnaire.service;
 
 import com.oriole.wisepen.common.core.domain.enums.GroupRoleType;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireCreateRequest;
-import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireDraftUpdateRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireForkRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireVersionInfoResponse;
 import com.oriole.wisepen.questionnaire.domain.entity.TableEntity;
@@ -18,9 +17,6 @@ public interface IQuestionnaireService {
     String createQuestionnaire(QuestionnaireCreateRequest request, String userId, Map<Long, GroupRoleType> groupRoles);
 
     void deleteQuestionnaires(List<String> resourceIds);
-
-    @Deprecated
-    void updateQuestionnaireDraft(QuestionnaireDraftUpdateRequest request);
 
     void publishQuestionnaireVersion(String resourceId);
 

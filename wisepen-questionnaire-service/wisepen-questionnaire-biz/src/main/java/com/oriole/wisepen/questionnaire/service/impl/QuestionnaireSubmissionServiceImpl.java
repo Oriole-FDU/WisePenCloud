@@ -12,6 +12,7 @@ import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmissi
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmitResponse;
 import com.oriole.wisepen.questionnaire.api.domain.model.QuestionnaireSubmissionPolicy;
 import com.oriole.wisepen.questionnaire.api.domain.model.column.TableColumn;
+import com.oriole.wisepen.questionnaire.api.enums.QuestionnaireType;
 import com.oriole.wisepen.questionnaire.api.validation.QuestionnaireSubmissionQueryValidator;
 import com.oriole.wisepen.questionnaire.domain.entity.TableEntity;
 import com.oriole.wisepen.questionnaire.domain.entity.TableRowEntity;
@@ -22,7 +23,6 @@ import com.oriole.wisepen.questionnaire.repository.TableRepository;
 import com.oriole.wisepen.questionnaire.repository.TableRowRepository;
 import com.oriole.wisepen.questionnaire.repository.TableVersionRepository;
 import com.oriole.wisepen.questionnaire.service.IQuestionnaireSubmissionService;
-import com.oriole.wisepen.resource.enums.ResourceType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -45,7 +45,7 @@ public class QuestionnaireSubmissionServiceImpl implements IQuestionnaireSubmiss
     private final QuestionnaireSubmissionQueryValidator queryValidator;
 
     @Override
-    public QuestionnaireDefinitionBase getQuestionnaireForFilling(String resourceId, Long userId, ResourceType resourceType) {
+    public QuestionnaireDefinitionResponse getQuestionnaireForFilling(String resourceId, Long userId) {
         TableEntity table = tableRepository.findById(resourceId)
                 .orElseThrow(() -> new ServiceException(QuestionnaireError.TABLE_NOT_FOUND));
         TableVersionEntity tableVersion = tableVersionRepository.findByResourceIdAndVersion(resourceId, table.getVersion())
@@ -64,10 +64,10 @@ public class QuestionnaireSubmissionServiceImpl implements IQuestionnaireSubmiss
             throw new ServiceException(QuestionnaireError.SUBMISSION_LIMIT_REACHED);
         }
 
-        if (resourceType == ResourceType.EXAM) {
+        if (tableVersion.getQuestionnaireType() == QuestionnaireType.EXAM) {
             tableVersion = clearDefaultValues(tableVersion);
         }
-        return BeanUtil.copyProperties(tableVersion, QuestionnaireDefinitionBase.class);
+        return BeanUtil.copyProperties(tableVersion, QuestionnaireDefinitionResponse.class);
     }
 
     @Transactional
@@ -108,7 +108,7 @@ public class QuestionnaireSubmissionServiceImpl implements IQuestionnaireSubmiss
         TableRowEntity saved = tableRowRepository.save(submission);
         return QuestionnaireSubmitResponse.builder()
                 .submissionId(saved.getId())
-                .questionnaireDefinition(BeanUtil.copyProperties(definition, QuestionnaireDefinitionResponse.class))
+                .questionnaireDefinition(BeanUtil.copyProperties(definition, QuestionnaireDefinitionBase.class))
                 .build();
     }
 

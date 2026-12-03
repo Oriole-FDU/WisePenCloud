@@ -3,15 +3,10 @@ package com.oriole.wisepen.questionnaire.service.impl;
 import cn.hutool.core.bean.BeanUtil;
 import com.oriole.wisepen.common.core.domain.enums.GroupRoleType;
 import com.oriole.wisepen.common.core.exception.ServiceException;
-import com.oriole.wisepen.questionnaire.api.constant.QuestionnaireValidationMsg;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireCreateRequest;
-import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireDraftUpdateRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireForkRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireVersionInfoResponse;
-import com.oriole.wisepen.questionnaire.api.domain.model.QuestionnairePageDefinition;
-import com.oriole.wisepen.questionnaire.api.domain.model.QuestionnairePageDefinition.QuestionnaireColumnItem;
 import com.oriole.wisepen.questionnaire.api.domain.model.QuestionnaireSubmissionPolicy;
-import com.oriole.wisepen.questionnaire.api.domain.model.column.TableColumn;
 import com.oriole.wisepen.questionnaire.api.enums.TableVersionStatus;
 import com.oriole.wisepen.questionnaire.domain.entity.TableEntity;
 import com.oriole.wisepen.questionnaire.domain.entity.TableVersionEntity;
@@ -21,20 +16,16 @@ import com.oriole.wisepen.questionnaire.repository.TableRowRepository;
 import com.oriole.wisepen.questionnaire.repository.TableVersionRepository;
 import com.oriole.wisepen.questionnaire.service.IQuestionnaireService;
 import com.oriole.wisepen.resource.domain.dto.ResourceCreateReqDTO;
-import com.oriole.wisepen.resource.domain.dto.ResourceItemInfoResDTO;
 import com.oriole.wisepen.resource.enums.ResourceType;
 import com.oriole.wisepen.resource.feign.RemoteResourceService;
-import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 @Slf4j
 @Service
@@ -49,12 +40,11 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
     @Transactional
     @Override
     public String createQuestionnaire(QuestionnaireCreateRequest request, String userId, Map<Long, GroupRoleType> groupRoles) {
-        // 向资源服务注册 QUESTIONNAIRE 或 EXAM 类型资源
         String resourceId;
         try {
             resourceId = remoteResourceService.createResource(ResourceCreateReqDTO.builder()
                     .resourceName(request.getTitle())
-                    .resourceType(request.getResourceType())
+                    .resourceType(ResourceType.QUESTIONNAIRE)
                     .ownerId(userId)
                     .ownerGroupRoles(groupRoles)
                     .mountTargetTagId(request.getMountTargetTagId())
@@ -76,6 +66,7 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
                     .resourceId(resourceId)
                     .version(1)
                     .status(TableVersionStatus.DRAFT)
+                    .questionnaireType(request.getType())
                     .description(request.getDescription())
                     .columns(new ArrayList<>())
                     .pages(new ArrayList<>())
@@ -103,70 +94,6 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
 
     @Transactional
     @Override
-    @Deprecated
-    public void updateQuestionnaireDraft(QuestionnaireDraftUpdateRequest request) {
-        TableEntity table = tableRepository.findById(request.getResourceId())
-                .orElseThrow(() -> new ServiceException(QuestionnaireError.TABLE_NOT_FOUND));
-        // 草稿固定使用当前发布版本的下一版本，请求必须指向该草稿版本
-        int draftVersion = table.getVersion() + 1;
-        // 请求必须指向当前草稿版本, 若编辑期间原草稿已完成发布，则拒绝旧版本更新; 同一草稿版本仍允许相互覆盖
-        if (request.getVersion() != draftVersion) {
-            throw new ServiceException(QuestionnaireError.TABLE_VERSION_CONFLICT);
-        }
-        TableVersionEntity draft = tableVersionRepository.findByResourceIdAndVersion(request.getResourceId(), draftVersion)
-                .orElseThrow(() -> new ServiceException(QuestionnaireError.TABLE_VERSION_NOT_FOUND));
-
-        // 校验当前版本的题目定义：columnId 用于关联答案和页面位置，必须存在且唯一。
-        Set<String> columnIds = new HashSet<>();
-        for (TableColumn column : request.getColumns()) {
-            if (column == null || column.getColumnId() == null || column.getColumnId().isBlank()) {
-                throw new ServiceException(QuestionnaireError.TABLE_COLUMN_INVALID, "列ID不能为空");
-            }
-            if (!columnIds.add(column.getColumnId())) {
-                throw new ServiceException(QuestionnaireError.TABLE_COLUMN_DUPLICATED);
-            }
-            try {
-                column.validateDefinition();
-                if (column.getDefaultValue() != null) {
-                    column.validateValue(column.getDefaultValue());
-                }
-            } catch (IllegalArgumentException e) {
-                throw new ServiceException(QuestionnaireError.TABLE_COLUMN_INVALID, e.getMessage());
-            }
-        }
-
-        // pages 仅负责题目布局：每个 columnId 必须存在于 columns，且在所有页面中只能被引用一次。
-        if (request.getPages() != null) {
-            Set<String> pageColumnIds = new HashSet<>();
-            for (QuestionnairePageDefinition page : request.getPages()) {
-                for (QuestionnaireColumnItem item : page.getItems()) {
-                    if (!columnIds.contains(item.getColumnId())) {
-                        throw new ServiceException(QuestionnaireError.TABLE_COLUMN_INVALID,
-                                "页面引用的列不存在: " + item.getColumnId());
-                    }
-                    if (!pageColumnIds.add(item.getColumnId())) {
-                        throw new ServiceException(QuestionnaireError.TABLE_COLUMN_DUPLICATED);
-                    }
-                }
-            }
-        }
-
-        // 起止时间均可缺省；同时设置时，开始时间不得晚于结束时间
-        QuestionnaireSubmissionPolicy policy = request.getSubmissionPolicy();
-        if (policy.getStartTime() != null && policy.getEndTime() != null && policy.getStartTime().isAfter(policy.getEndTime())) {
-            throw new ServiceException(QuestionnaireError.SUBMISSION_POLICY_INVALID, "submission time range invalid");
-        }
-
-        draft.setCompletionMessage(request.getCompletionMessage());
-        draft.setDescription(request.getDescription());
-        draft.setSubmissionPolicy(request.getSubmissionPolicy());
-        draft.setColumns(request.getColumns());
-        draft.setPages(request.getPages());
-        tableVersionRepository.save(draft);
-    }
-
-    @Transactional
-    @Override
     public void publishQuestionnaireVersion(String resourceId) {
         TableEntity table = tableRepository.findById(resourceId)
                 .orElseThrow(() -> new ServiceException(QuestionnaireError.TABLE_NOT_FOUND));
@@ -189,6 +116,7 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
                     .resourceId(resourceId)
                     .version(nextDraftVersion)
                     .status(TableVersionStatus.DRAFT)
+                    .questionnaireType(draft.getQuestionnaireType())
                     .description(draft.getDescription())
                     .completionMessage(draft.getCompletionMessage())
                     .submissionPolicy(draft.getSubmissionPolicy())
@@ -221,9 +149,7 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
         Integer sourceVersion = request.getForkedResourceVersion();
         if (sourceVersion == null) {
             // 未指定版本时，复制问卷主档记录的当前最新发布版本。
-            TableEntity sourceTable = tableRepository.findById(request.getResourceId())
-                    .orElseThrow(() -> new ServiceException(QuestionnaireError.TABLE_NOT_FOUND));
-            sourceVersion = sourceTable.getVersion();
+            sourceVersion = getQuestionnaireInfo(request.getResourceId()).getVersion();
         }
 
         TableVersionEntity sourceTableVersion = tableVersionRepository.findByResourceIdAndVersion(request.getResourceId(), sourceVersion)
@@ -233,28 +159,11 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
             throw new ServiceException(QuestionnaireError.TABLE_VERSION_STATUS_INVALID);
         }
 
-        List<ResourceItemInfoResDTO> sourceResources;
-        try {
-            sourceResources = remoteResourceService.listResourceBaseInfo(List.of(request.getResourceId())).getData();
-        } catch (FeignException e) {
-            log.error("questionnaire source resource lookup failed. sourceResourceId={} dependency=resourceService",
-                    request.getResourceId(), e);
-            throw new ServiceException(QuestionnaireError.QUESTIONNAIRE_GET_RESOURCE_FAILED);
-        }
-        if (sourceResources == null || sourceResources.isEmpty()) {
-            throw new ServiceException(QuestionnaireError.QUESTIONNAIRE_GET_RESOURCE_FAILED);
-        }
-        ResourceType sourceResourceType = sourceResources.getFirst().getResourceType();
-        if (sourceResourceType != ResourceType.QUESTIONNAIRE && sourceResourceType != ResourceType.EXAM) {
-            throw new ServiceException(QuestionnaireError.QUESTIONNAIRE_FORK_FAILED,
-                    QuestionnaireValidationMsg.RESOURCE_TYPE_NOT_SUPPORTED);
-        }
-
         String targetResourceId;
         try {
             targetResourceId = remoteResourceService.createResource(ResourceCreateReqDTO.builder()
                     .resourceName(request.getForkedResourceName())
-                    .resourceType(sourceResourceType)
+                    .resourceType(ResourceType.QUESTIONNAIRE)
                     .ownerId(forkedResourceOwnerId)
                     .build()).getData();
         } catch (Exception e) {
@@ -274,6 +183,7 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
                     .resourceId(targetResourceId)
                     .version(1)
                     .status(TableVersionStatus.PUBLISHED)
+                    .questionnaireType(sourceTableVersion.getQuestionnaireType())
                     .description(sourceTableVersion.getDescription())
                     .completionMessage(sourceTableVersion.getCompletionMessage())
                     .submissionPolicy(sourceTableVersion.getSubmissionPolicy())
@@ -284,6 +194,7 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
                     .resourceId(targetResourceId)
                     .version(2)
                     .status(TableVersionStatus.DRAFT)
+                    .questionnaireType(sourceTableVersion.getQuestionnaireType())
                     .description(sourceTableVersion.getDescription())
                     .completionMessage(sourceTableVersion.getCompletionMessage())
                     .submissionPolicy(sourceTableVersion.getSubmissionPolicy())

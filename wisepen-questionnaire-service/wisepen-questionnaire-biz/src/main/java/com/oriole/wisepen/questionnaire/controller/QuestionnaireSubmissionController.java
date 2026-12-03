@@ -1,6 +1,5 @@
 package com.oriole.wisepen.questionnaire.controller;
 
-import cn.hutool.core.bean.BeanUtil;
 import com.oriole.wisepen.common.core.context.SecurityContextHolder;
 import com.oriole.wisepen.common.core.domain.PageR;
 import com.oriole.wisepen.common.core.domain.R;
@@ -8,7 +7,6 @@ import com.oriole.wisepen.common.core.domain.enums.BusinessType;
 import com.oriole.wisepen.common.core.exception.ServiceException;
 import com.oriole.wisepen.common.log.annotation.Log;
 import com.oriole.wisepen.common.security.annotation.CheckRole;
-import com.oriole.wisepen.questionnaire.api.domain.base.QuestionnaireDefinitionBase;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireSubmissionListRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireSubmissionSaveRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireSubmissionUpdateRequest;
@@ -22,7 +20,6 @@ import com.oriole.wisepen.questionnaire.service.IQuestionnaireSubmissionService;
 import com.oriole.wisepen.resource.domain.dto.ResourceCheckPermissionReqDTO;
 import com.oriole.wisepen.resource.domain.dto.ResourceCheckPermissionResDTO;
 import com.oriole.wisepen.resource.domain.dto.ResourceInfoGetReqDTO;
-import com.oriole.wisepen.resource.domain.dto.res.ResourceItemResponse;
 import com.oriole.wisepen.resource.enums.ResourceAction;
 import com.oriole.wisepen.resource.feign.RemoteResourceService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -55,23 +52,22 @@ public class QuestionnaireSubmissionController {
                     - 请求：resourceId 指定问卷资源。
                     - 约束：当前用户必须已登录并拥有资源 VIEW 动作；问卷处于填写时间内，且当前用户未达到提交次数上限。
                     - 处理：获取当前发布的问卷定义，校验开始时间、结束时间及当前用户提交次数；不创建或修改答卷。
-                    - 失败：未登录 -> PermissionError.NOT_LOGIN；资源不存在 -> ResourceError.RESOURCE_NOT_FOUND；无 VIEW 权限 -> ResourceError.RESOURCE_PERMISSION_DENIED；问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；
+                    - 失败：未登录 -> PermissionError.NOT_LOGIN；资源不存在或无 VIEW 权限 -> QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED；问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；
                            当前发布版本不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND；填写尚未开始 -> QuestionnaireError.SUBMISSION_NOT_STARTED；填写已结束 -> QuestionnaireError.SUBMISSION_ENDED；已达提交次数上限 -> QuestionnaireError.SUBMISSION_LIMIT_REACHED。
-                    - 响应：返回问卷定义。EXAM 题目的 defaultValue 为 null。
+                    - 响应：返回问卷定义及 questionnaireType。EXAM 题目的 defaultValue 为 null。
                     """
     )
     @CheckRole
     @GetMapping("/getQuestionnaireForFilling")
     public R<QuestionnaireDefinitionResponse> getQuestionnaireForFilling(@RequestParam String resourceId) {
         Long userId = SecurityContextHolder.getUserId();
-        // 若无权限将抛出异常，此处无需重复鉴权
-        ResourceItemResponse resourceInfo = remoteResourceService.getResourceInfo(new ResourceInfoGetReqDTO(
-                resourceId, userId, SecurityContextHolder.getGroupRoleMap(), null)).getData();
+        ResourceCheckPermissionResDTO permission = remoteResourceService.checkResPermission(ResourceCheckPermissionReqDTO.builder()
+                .resourceId(resourceId).userId(userId).groupRoles(SecurityContextHolder.getGroupRoleMap()).targetVersion(null).build()).getData();
+        if (permission == null || permission.getAllowedActions() == null || !permission.getAllowedActions().contains(ResourceAction.VIEW)) {
+            throw new ServiceException(QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED);
+        }
 
-        QuestionnaireDefinitionBase questionnaireInfo = questionnaireSubmissionService.getQuestionnaireForFilling(
-                resourceId, userId, resourceInfo.getResourceType());
-        QuestionnaireDefinitionResponse response = BeanUtil.copyProperties(questionnaireInfo, QuestionnaireDefinitionResponse.class);
-        return R.ok(response);
+        return R.ok(questionnaireSubmissionService.getQuestionnaireForFilling(resourceId, userId));
     }
 
     @Operation(
@@ -82,7 +78,7 @@ public class QuestionnaireSubmissionController {
                     - 约束：当前用户必须已登录并拥有资源 VIEW 动作；当前发布版本必须存在且未超过结束时间，所有必填题和答案格式必须合法；开始时间及提交次数由获取可填写问卷接口校验。
                     - 处理：按当前发布版本过滤并校验答案后创建答卷，保存真实 userId 供归属及次数判断；匿名仅影响后续身份展示，不保存服务端草稿。
                     - 失败：未登录 -> PermissionError.NOT_LOGIN；无 VIEW 权限 -> QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED；问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；当前发布版本不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND；填写已结束 -> QuestionnaireError.SUBMISSION_ENDED；答案或必填项非法 -> QuestionnaireError.SUBMISSION_VALUE_INVALID。
-                    - 响应：返回 submissionId 和本次提交所用的发布版 questionnaireDefinition。EXAM 的标准答案位于 columns[].defaultValue。
+                    - 响应：返回 submissionId 和本次提交所用的发布版 questionnaireDefinition，内含 questionnaireType。EXAM 的标准答案位于 columns[].defaultValue。
                     """
     )
     @CheckRole

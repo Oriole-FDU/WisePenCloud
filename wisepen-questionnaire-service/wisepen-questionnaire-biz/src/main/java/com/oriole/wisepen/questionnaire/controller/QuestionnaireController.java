@@ -8,7 +8,6 @@ import com.oriole.wisepen.common.core.exception.ServiceException;
 import com.oriole.wisepen.common.log.annotation.Log;
 import com.oriole.wisepen.common.security.annotation.CheckRole;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireCreateRequest;
-import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireDraftUpdateRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireForkRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireInfoResponse;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireVersionInfoResponse;
@@ -50,10 +49,10 @@ public class QuestionnaireController {
             summary = "创建问卷",
             description = """
                     - 用途：创建归当前用户所有、可继续设计和发布的问卷。
-                    - 请求：title 是资源标题。resourceType 必传，取值为 QUESTIONNAIRE 或 EXAM。description 和 mountTargetTagId 可选，后者指定资源挂载标签。
+                    - 请求：title 是资源标题。type 指定问卷业务类型，必传，取值为 QUESTIONNAIRE 或 EXAM。description 和 mountTargetTagId 可选，后者指定资源挂载标签。
                     - 约束：当前用户必须已登录，title 不能为空。
-                    - 处理：注册指定类型的资源，将 description 写入 version=1 草稿。记录创建者为作者，初始化 columns 和 pages 均为空列表的草稿及默认提交策略。
-                    - 失败：未登录 -> PermissionError.NOT_LOGIN；资源类型不受支持 -> CommonError.REQUEST_PARAM_INVALID；资源注册失败 -> QuestionnaireError.QUESTIONNAIRE_REGISTER_RESOURCE_FAILED；本地数据初始化失败 -> QuestionnaireError.QUESTIONNAIRE_INITIALIZATION_FAILED。
+                    - 处理：统一注册 QUESTIONNAIRE 资源。记录创建者为作者，初始化 version=1 草稿、空题目和页面列表及默认提交策略，将 questionnaireType 和 description 写入草稿。
+                    - 失败：未登录 -> PermissionError.NOT_LOGIN；资源注册失败 -> QuestionnaireError.QUESTIONNAIRE_REGISTER_RESOURCE_FAILED；本地数据初始化失败 -> QuestionnaireError.QUESTIONNAIRE_INITIALIZATION_FAILED。
                     - 响应：返回问卷资源 ID。
                     """
     )
@@ -75,7 +74,7 @@ public class QuestionnaireController {
                     - 处理：获取资源详情并校验 EDIT 权限，读取主档作者及当前草稿，批量补充作者展示信息；不修改问卷数据。
                     - 失败：未登录 -> PermissionError.NOT_LOGIN；资源不存在 -> ResourceError.RESOURCE_NOT_FOUND；无 EDIT 权限 -> QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED；
                            问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；草稿不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND。
-                    - 响应：resourceInfo 返回资源详情（包含 resourceType），questionnaireVersionInfo 返回草稿版本号、描述及完整问卷定义，authorsDisplay 返回作者 ID 到展示信息的映射；作者信息查询失败时为 null。
+                    - 响应：resourceInfo 返回资源详情，questionnaireVersionInfo 返回草稿版本号及完整问卷定义，内含 questionnaireType。authorsDisplay 返回作者 ID 到展示信息的映射，查询失败时为 null。
                     """
     )
     @CheckRole
@@ -102,34 +101,6 @@ public class QuestionnaireController {
                 .authorsDisplay(authorsDisplay)
                 .build();
         return R.ok(response);
-    }
-
-    @Operation(
-            summary = "更新问卷草稿",
-            deprecated = true,
-            description = """
-                    - 用途：保存完整问卷设计，形成待发布的当前草稿。
-                    - 请求：resourceId 和 version 标识当前草稿；columns、pages、completionMessage、submissionPolicy 直接放在请求顶层。pages 可选，通过 columnId 引用列，列表顺序即展示顺序；maxSubmissionsPerUser 为 null 表示不限次数。
-                    - 约束：当前用户必须拥有 EDIT 动作，version 必须匹配当前草稿；columnId 唯一，页面只能引用已有列且不能重复编排，题型定义和默认值必须合法，开始时间不得晚于结束时间。
-                    - 处理：校验列定义、页面引用及提交时间范围后全量替换草稿内容；不修改已发布版本。
-                    - 失败：未登录 -> PermissionError.NOT_LOGIN；无 EDIT 权限 -> QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED；问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；草稿版本不匹配 -> QuestionnaireError.TABLE_VERSION_CONFLICT；
-                           草稿不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND；列 ID 或页面引用重复 -> QuestionnaireError.TABLE_COLUMN_DUPLICATED；列定义、默认值非法或页面引用的列不存在 -> QuestionnaireError.TABLE_COLUMN_INVALID；提交时间范围非法 -> QuestionnaireError.SUBMISSION_POLICY_INVALID。
-                    - 响应：成功时返回空结果。
-                    """
-    )
-    @Log(title = "更新问卷草稿", businessType = BusinessType.UPDATE, isSaveRequestData = false)
-    @CheckRole
-    @Deprecated
-    @PostMapping("/updateQuestionnaireDraft")
-    public R<Void> updateQuestionnaireDraft(@Validated @RequestBody QuestionnaireDraftUpdateRequest request) {
-        ResourceCheckPermissionResDTO permission = remoteResourceService.checkResPermission(ResourceCheckPermissionReqDTO.builder()
-                .resourceId(request.getResourceId()).userId(SecurityContextHolder.getUserId()).groupRoles(SecurityContextHolder.getGroupRoleMap()).targetVersion(null).build()).getData();
-        if (permission == null || permission.getAllowedActions() == null || !permission.getAllowedActions().contains(ResourceAction.EDIT)) {
-            throw new ServiceException(QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED);
-        }
-
-        questionnaireService.updateQuestionnaireDraft(request);
-        return R.ok();
     }
 
     @Operation(
@@ -166,7 +137,7 @@ public class QuestionnaireController {
                     - 处理：获取资源详情并校验 VIEW 权限，读取主档作者及指定或当前发布版本，批量补充作者展示信息；不返回草稿，不创建答卷。
                     - 失败：未登录 -> PermissionError.NOT_LOGIN；资源不存在 -> ResourceError.RESOURCE_NOT_FOUND；无 VIEW 权限 -> ResourceError.RESOURCE_PERMISSION_DENIED；
                                     问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；目标版本不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND；目标版本未发布 -> QuestionnaireError.TABLE_VERSION_STATUS_INVALID。
-                    - 响应：resourceInfo 返回资源详情，questionnaireVersionInfo 返回实际读取的版本号、描述及完整问卷定义，authorsDisplay 返回主档作者的展示信息；作者信息查询失败时为 null。
+                    - 响应：resourceInfo 返回资源详情，questionnaireVersionInfo 返回实际读取的版本号及完整问卷定义，内含 questionnaireType。authorsDisplay 返回主档作者的展示信息，查询失败时为 null。
                     """
     )
     @CheckRole
@@ -199,10 +170,10 @@ public class QuestionnaireController {
             description = """
                     - 用途：基于已有问卷的已发布版本创建一份归当前用户所有的新问卷。
                     - 请求：resourceId 指定源问卷。forkedResourceVersion 可选，未传时使用源问卷当前发布版本。forkedResourceName 是新资源名称。
-                    - 约束：当前用户必须已登录并拥有源资源 FORK 动作。Market 来源必须指定当前上架版本。源版本必须存在且为 PUBLISHED，源资源类型必须为 QUESTIONNAIRE 或 EXAM。
-                    - 处理：校验源版本 FORK 权限后，从资源服务读取源资源类型并用它注册新资源。将源已发布版本的完整定义复制为 version=1 的 PUBLISHED，同时初始化内容相同的 version=2 DRAFT。不复制源作者、其他版本和答卷。
+                    - 约束：当前用户必须已登录并拥有源资源 FORK 动作。Market 来源必须指定当前上架版本。源版本必须存在且为 PUBLISHED。
+                    - 处理：校验源版本 FORK 权限后，注册 QUESTIONNAIRE 资源。将源已发布版本的完整定义（含 questionnaireType）复制为 version=1 的 PUBLISHED，同时初始化内容相同的 version=2 DRAFT。不复制源作者、其他版本和答卷。
                     - 失败：未登录 -> PermissionError.NOT_LOGIN；无 FORK 权限 -> QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED；源问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；
-                           源版本不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND；源版本未发布 -> QuestionnaireError.TABLE_VERSION_STATUS_INVALID；查询源资源失败 -> QuestionnaireError.QUESTIONNAIRE_GET_RESOURCE_FAILED；新资源注册失败 -> QuestionnaireError.QUESTIONNAIRE_REGISTER_RESOURCE_FAILED；源类型不受支持或本地复制失败 -> QuestionnaireError.QUESTIONNAIRE_FORK_FAILED。
+                           源版本不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND；源版本未发布 -> QuestionnaireError.TABLE_VERSION_STATUS_INVALID；新资源注册失败 -> QuestionnaireError.QUESTIONNAIRE_REGISTER_RESOURCE_FAILED；本地复制失败 -> QuestionnaireError.QUESTIONNAIRE_FORK_FAILED。
                     - 响应：返回新问卷资源 ID。
                     """
     )

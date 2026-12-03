@@ -12,9 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 import static com.oriole.wisepen.common.core.util.LogIdUtils.summarizeIds;
 import static com.oriole.wisepen.resource.constant.MqTopicConstants.TOPIC_RESOURCE_PHYSICAL_DESTROY;
@@ -35,14 +33,7 @@ public class ResourceDeletedConsumer {
     ))
     @KafkaAsyncOperationBinding(groupId = "wisepen-questionnaire-physical-destroy-group")
     public void onResourceDeleted(ResourceDeletedMessage message) {
-        Map<ResourceType, List<String>> typedMap = message.getTypedResourceIds();
-        List<String> resourceIds = new ArrayList<>();
-        for (ResourceType resourceType : List.of(ResourceType.QUESTIONNAIRE, ResourceType.EXAM)) {
-            List<String> idsForType = typedMap.get(resourceType);
-            if (idsForType != null) {
-                resourceIds.addAll(idsForType);
-            }
-        }
+        List<String> resourceIds = message.getTypedResourceIds().getOrDefault(ResourceType.QUESTIONNAIRE, List.of());
         log.info("questionnaire delete event received. topic={} count={} questionnaireIds={}",
                 TOPIC_RESOURCE_PHYSICAL_DESTROY, resourceIds.size(), summarizeIds(resourceIds));
         if (!resourceIds.isEmpty()) {
