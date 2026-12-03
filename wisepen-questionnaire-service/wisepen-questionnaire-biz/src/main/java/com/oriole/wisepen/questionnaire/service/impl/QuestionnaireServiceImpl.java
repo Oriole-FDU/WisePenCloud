@@ -99,6 +99,7 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
 
     @Transactional
     @Override
+    @Deprecated
     public void updateQuestionnaireDraft(QuestionnaireDraftUpdateRequest request) {
         TableEntity table = tableRepository.findById(request.getResourceId())
                 .orElseThrow(() -> new ServiceException(QuestionnaireError.TABLE_NOT_FOUND));

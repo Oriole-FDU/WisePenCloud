@@ -19,6 +19,7 @@ public interface IQuestionnaireService {
 
     void deleteQuestionnaires(List<String> resourceIds);
 
+    @Deprecated
     void updateQuestionnaireDraft(QuestionnaireDraftUpdateRequest request);
 
     void publishQuestionnaireVersion(String resourceId);

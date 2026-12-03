@@ -106,6 +106,7 @@ public class QuestionnaireController {
 
     @Operation(
             summary = "更新问卷草稿",
+            deprecated = true,
             description = """
                     - 用途：保存完整问卷设计，形成待发布的当前草稿。
                     - 请求：resourceId 和 version 标识当前草稿；columns、pages、completionMessage、submissionPolicy 直接放在请求顶层。pages 可选，通过 columnId 引用列，列表顺序即展示顺序；maxSubmissionsPerUser 为 null 表示不限次数。
@@ -118,6 +119,7 @@ public class QuestionnaireController {
     )
     @Log(title = "更新问卷草稿", businessType = BusinessType.UPDATE, isSaveRequestData = false)
     @CheckRole
+    @Deprecated
     @PostMapping("/updateQuestionnaireDraft")
     public R<Void> updateQuestionnaireDraft(@Validated @RequestBody QuestionnaireDraftUpdateRequest request) {
         ResourceCheckPermissionResDTO permission = remoteResourceService.checkResPermission(ResourceCheckPermissionReqDTO.builder()
