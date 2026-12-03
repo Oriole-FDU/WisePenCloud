@@ -3,7 +3,6 @@ package com.oriole.wisepen.questionnaire.service.impl;
 import cn.hutool.core.bean.BeanUtil;
 import com.oriole.wisepen.common.core.domain.PageR;
 import com.oriole.wisepen.common.core.exception.ServiceException;
-import com.oriole.wisepen.questionnaire.api.domain.base.QuestionnaireDefinitionBase;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireSubmissionListRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireDefinitionResponse;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmissionDetailResponse;
@@ -13,6 +12,7 @@ import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmitRe
 import com.oriole.wisepen.questionnaire.api.domain.model.QuestionnaireSubmissionPolicy;
 import com.oriole.wisepen.questionnaire.api.domain.model.column.TableColumn;
 import com.oriole.wisepen.questionnaire.api.enums.QuestionnaireType;
+import com.oriole.wisepen.questionnaire.api.enums.TableColumnType;
 import com.oriole.wisepen.questionnaire.api.validation.QuestionnaireSubmissionQueryValidator;
 import com.oriole.wisepen.questionnaire.domain.entity.TableEntity;
 import com.oriole.wisepen.questionnaire.domain.entity.TableRowEntity;
@@ -64,10 +64,14 @@ public class QuestionnaireSubmissionServiceImpl implements IQuestionnaireSubmiss
             throw new ServiceException(QuestionnaireError.SUBMISSION_LIMIT_REACHED);
         }
 
+        QuestionnaireDefinitionResponse response = BeanUtil.copyProperties(tableVersion, QuestionnaireDefinitionResponse.class);
+        // 填写测试时隐藏标准答案和解析。复制题目，避免改动发布版定义。
         if (tableVersion.getQuestionnaireType() == QuestionnaireType.EXAM) {
-            tableVersion = clearDefaultValues(tableVersion);
+            response.setColumns(tableVersion.getColumns().stream()
+                    .<TableColumn>map(column -> BeanUtil.copyProperties(column, column.getClass(), "defaultValue", "answerExplanation"))
+                    .toList());
         }
-        return BeanUtil.copyProperties(tableVersion, QuestionnaireDefinitionResponse.class);
+        return response;
     }
 
     @Transactional
@@ -83,14 +87,15 @@ public class QuestionnaireSubmissionServiceImpl implements IQuestionnaireSubmiss
             throw new ServiceException(QuestionnaireError.SUBMISSION_ENDED);
         }
         Integer maxSubmissionsPerUser = submissionPolicy.getMaxSubmissionsPerUser();
-        if (maxSubmissionsPerUser != null && tableRowRepository.countByResourceIdAndUserId(resourceId, userId) >= maxSubmissionsPerUser) {
+        long previousSubmissions = maxSubmissionsPerUser == null ? 0 : tableRowRepository.countByResourceIdAndUserId(resourceId, userId);
+        if (maxSubmissionsPerUser != null && previousSubmissions >= maxSubmissionsPerUser) {
             throw new ServiceException(QuestionnaireError.SUBMISSION_LIMIT_REACHED);
         }
 
         // 答案以最新发布版本的列定义为准，不依赖问卷页面编排。
         List<TableColumn> columns = definition.getColumns();
-        // 过滤前端传入但当前版本已不存在的题目答案，只保留能够映射到当前题目的键值对。
-        Map<String, Object> submittedValues = mapAnswersToTargetVersion(values, columns);
+        // 保留请求中的全部答案，已移除的题目不参与当前版本的校验。
+        Map<String, Object> submittedValues = values == null ? Map.of() : values;
         try {
             // 遍历当前版本的全部题目进行校验；未提交的题目取值为 null，由题目自身判断是否违反必填规则。
             for (TableColumn column : columns) {
@@ -106,9 +111,32 @@ public class QuestionnaireSubmissionServiceImpl implements IQuestionnaireSubmiss
                 .values(submittedValues)
                 .build();
         TableRowEntity saved = tableRowRepository.save(submission);
+
+        // 保存策略时已确保开启答案展示必有正整数上限，仅在本次提交达到上限时组装答案。
+        Map<String, QuestionnaireSubmitResponse.AnswerDetail> answerDetails = new LinkedHashMap<>();
+        if (definition.getQuestionnaireType() == QuestionnaireType.EXAM
+                && Boolean.TRUE.equals(submissionPolicy.getShowAnswersAfterSubmit())
+                && previousSubmissions + 1 == maxSubmissionsPerUser) {
+            // 仅返回已配置标准答案或解析的选择题和判断题，布尔值 false 也是有效答案。
+            for (TableColumn column : columns) {
+                TableColumnType type = column.getType();
+                Object defaultValue = column.getDefaultValue();
+                String answerExplanation = column.getAnswerExplanation();
+                if ((type == TableColumnType.CHOICE || type == TableColumnType.BOOLEAN)
+                        && (defaultValue != null || (answerExplanation != null && !answerExplanation.isBlank()))) {
+                    String columnId = column.getColumnId();
+                    answerDetails.put(columnId, QuestionnaireSubmitResponse.AnswerDetail.builder()
+                            .columnId(columnId)
+                            .defaultValue(defaultValue)
+                            .answerExplanation(answerExplanation)
+                            .build());
+                }
+            }
+        }
         return QuestionnaireSubmitResponse.builder()
                 .submissionId(saved.getId())
-                .questionnaireDefinition(BeanUtil.copyProperties(definition, QuestionnaireDefinitionBase.class))
+                .type(definition.getQuestionnaireType())
+                .answerDetails(answerDetails)
                 .build();
     }
 
@@ -135,9 +163,25 @@ public class QuestionnaireSubmissionServiceImpl implements IQuestionnaireSubmiss
 
         List<TableColumn> columns = definition.getColumns();
 
-        // 答卷不绑定问卷版本，读取时按最新发布结构映射，不修改存储的答案。
         QuestionnaireSubmissionDetailResponse response = BeanUtil.copyProperties(definition, QuestionnaireSubmissionDetailResponse.class);
+
+        if (definition.getQuestionnaireType() == QuestionnaireType.EXAM) {
+            // 按最新发布版的策略和用户当前的答卷总数判断是否展示标准答案。
+            QuestionnaireSubmissionPolicy submissionPolicy = definition.getSubmissionPolicy();
+            Integer maxSubmissionsPerUser = submissionPolicy.getMaxSubmissionsPerUser();
+            boolean isShowAnswers = Boolean.TRUE.equals(submissionPolicy.getShowAnswersAfterSubmit())
+                    && tableRowRepository.countByResourceIdAndUserId(resourceId, userId) == maxSubmissionsPerUser;
+
+            // 仅在允许展示时保留选择题和判断题的答案与解析，其余题目使用隐藏这两个字段的副本。
+            response.setColumns(columns.stream().<TableColumn>map(column -> {
+                        TableColumnType type = column.getType();
+                        return isShowAnswers && (type == TableColumnType.CHOICE || type == TableColumnType.BOOLEAN)
+                                ? column : BeanUtil.copyProperties(column, column.getClass(), "defaultValue", "answerExplanation");
+                    }).toList());
+        }
+
         response.setSubmissionId(submission.getId());
+        // 答卷不绑定问卷版本，读取时按最新发布结构映射，历史作答仍保留在数据库中。
         response.setValues(mapAnswersToTargetVersion(submission.getValues(), columns));
         return response;
     }
@@ -242,18 +286,6 @@ public class QuestionnaireSubmissionServiceImpl implements IQuestionnaireSubmiss
         }
         long deletedCount = tableRowRepository.deleteByResourceId(resourceId);
         log.info("questionnaire submissions deleted. resourceId={} count={}", resourceId, deletedCount);
-    }
-
-    /**
-     * 复制问卷版本及各题型定义，生成跳过 defaultValue 的测试填写视图。
-     * 测试题的 defaultValue 用于保存标准答案，作答前对填写者隐藏。
-     */
-    private TableVersionEntity clearDefaultValues(TableVersionEntity tableVersion) {
-        TableVersionEntity fillingVersion = BeanUtil.copyProperties(tableVersion, TableVersionEntity.class);
-        fillingVersion.setColumns(tableVersion.getColumns().stream()
-                .<TableColumn>map(column -> BeanUtil.copyProperties(column, column.getClass(), "defaultValue"))
-                .toList());
-        return fillingVersion;
     }
 
     /**

@@ -124,16 +124,12 @@ public class ChoiceColumn extends TableColumn {
         }
 
         Set<String> validOptionIds = validOptionIds();
-        Set<String> selected = new HashSet<>();
+        Set<Object> selected = new HashSet<>();
         for (Object selectedOptionId : selectedOptionIds) {
-            if (!(selectedOptionId instanceof CharSequence optionId)) {
-                throw new IllegalArgumentException("option IDs in a multiple-select answer must be strings");
-            }
-            String optionIdText = optionId.toString();
-            if (!validOptionIds.contains(optionIdText)) {
+            if (!validOptionIds.contains(selectedOptionId)) {
                 throw new IllegalArgumentException("multiple-select answer must only contain option IDs from this question");
             }
-            if (!selected.add(optionIdText)) {
+            if (!selected.add(selectedOptionId)) {
                 throw new IllegalArgumentException("an option must not be selected more than once");
             }
         }
