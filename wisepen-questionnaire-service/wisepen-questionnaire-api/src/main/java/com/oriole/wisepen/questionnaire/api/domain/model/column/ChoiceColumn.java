@@ -1,5 +1,7 @@
 package com.oriole.wisepen.questionnaire.api.domain.model.column;
 
+import cn.hutool.core.util.IdUtil;
+import com.oriole.wisepen.questionnaire.api.constant.QuestionnaireValidationMsg;
 import com.oriole.wisepen.questionnaire.api.enums.TableColumnType;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -18,107 +20,122 @@ import java.util.Set;
 @SuperBuilder
 @EqualsAndHashCode(callSuper = true)
 public class ChoiceColumn extends TableColumn {
+
     private List<OptionDefinition> options;
     private Boolean multiple;
     private Integer minSelections;
     private Integer maxSelections;
 
+    /** 单选和多选共用 CHOICE 类型，由 multiple 区分。 */
     @Override
     public TableColumnType getType() {
         return TableColumnType.CHOICE;
     }
 
-    @Override
-    public void validateDefinition() {
-        if (options == null || options.isEmpty()) {
-            throw new IllegalArgumentException("options must not be empty");
+    /** 创建时给所有选项分配 ID。更新时给新选项分配 ID，已有选项沿用原题的 ID。 */
+    public void assignOptionIds(TableColumn previousColumn) {
+        if (this.options == null || this.options.isEmpty()) {
+            return;
         }
-        if (multiple == null) {
-            throw new IllegalArgumentException("multiple must not be null");
-        }
-        Set<String> optionIds = new HashSet<>();
-        for (OptionDefinition option : options) {
-            if (option == null || option.getOptionId() == null || option.getOptionId().isBlank()) {
-                throw new IllegalArgumentException("optionId must not be blank");
+
+        boolean isCreating = previousColumn == null;
+        Set<String> previousOptionIds = previousColumn instanceof ChoiceColumn previousChoice
+                && previousChoice.options != null ? previousChoice.validOptionIds() : Set.of();
+        for (OptionDefinition option : this.options) {
+            if (option == null) {
+                throw new IllegalArgumentException("option must not be null");
             }
-            if (!optionIds.add(option.getOptionId())) {
-                throw new IllegalArgumentException("optionId must be unique");
+            String optionId = option.getOptionId();
+            if (isCreating || optionId == null || optionId.isBlank()) {
+                option.setOptionId(IdUtil.fastSimpleUUID());
+            } else if (!previousOptionIds.contains(optionId)) {
+                throw new IllegalArgumentException("option ID not found in the current draft question: " + optionId);
             }
-        }
-        if (minSelections != null && minSelections < 0) {
-            throw new IllegalArgumentException("minSelections must be greater than or equal to 0");
-        }
-        if (maxSelections != null && maxSelections < 1) {
-            throw new IllegalArgumentException("maxSelections must be greater than or equal to 1");
-        }
-        if (!multiple && maxSelections != null && maxSelections > 1) {
-            throw new IllegalArgumentException("maxSelections must be less than or equal to 1 when multiple is false");
-        }
-        if (!multiple && minSelections != null && minSelections > 1) {
-            throw new IllegalArgumentException("minSelections must be less than or equal to 1 when multiple is false");
-        }
-        if (minSelections != null && maxSelections != null && minSelections > maxSelections) {
-            throw new IllegalArgumentException("minSelections must be less than or equal to maxSelections");
-        }
-        if (minSelections != null && minSelections > options.size()) {
-            throw new IllegalArgumentException("minSelections must be less than or equal to option count");
         }
     }
 
+    /** 校验选择题的选项数量和作答数量范围。 */
+    @Override
+    public void validateDefinition() {
+        if (this.multiple == null) {
+            throw new IllegalArgumentException(QuestionnaireValidationMsg.MULTIPLE_NOT_NULL);
+        }
+        int optionCount = this.options == null ? 0 : this.options.size();
+        if (optionCount == 0) {
+            throw new IllegalArgumentException("option count must be at least 1");
+        }
+
+        if (this.minSelections != null && this.minSelections < 1) {
+            throw new IllegalArgumentException("minSelections must be at least 1");
+        }
+        int minMaxSelections = this.multiple ? 2 : 1;
+        if (this.maxSelections != null && this.maxSelections < minMaxSelections) {
+            throw new IllegalArgumentException("maxSelections must be at least " + minMaxSelections);
+        }
+        if (this.minSelections != null && this.maxSelections != null && this.minSelections > this.maxSelections) {
+            throw new IllegalArgumentException("minSelections must not exceed maxSelections");
+        }
+        if (this.minSelections != null && this.minSelections > optionCount) {
+            throw new IllegalArgumentException("minSelections must not exceed the option count");
+        }
+        if (this.maxSelections != null && this.maxSelections > optionCount) {
+            throw new IllegalArgumentException("maxSelections must not exceed the option count");
+        }
+    }
+
+    /** 多选的空集合视为未作答，是否允许留空由父类按 required 判断。 */
+    @Override
+    protected boolean isEmptyValue(Object value) {
+        return super.isEmptyValue(value)
+                || (Boolean.TRUE.equals(this.multiple) && value instanceof Collection<?> values && values.isEmpty());
+    }
+
+    /** 对非空的作答或已配置的默认值，按单选或多选格式校验。 */
     @Override
     protected void validateNonEmptyValue(Object value) {
-        if (multiple) {
+        if (this.multiple) {
             validateMultipleValue(value);
             return;
         }
         validateSingleValue(value);
     }
 
-    @Override
-    protected boolean isEmptyValue(Object value) {
-        return super.isEmptyValue(value)
-                || Boolean.TRUE.equals(multiple) && value instanceof Collection<?> values && values.isEmpty();
-    }
-
+    /** 单选答案是一个属于本题的选项 ID。 */
     private void validateSingleValue(Object value) {
-        if (!(value instanceof CharSequence optionId)) {
-            throw new IllegalArgumentException("value must be optionId");
-        }
-        if (!validOptionIds().contains(optionId.toString())) {
-            throw new IllegalArgumentException("value must be one of optionIds");
+        if (!validOptionIds().contains(value)) {
+            throw new IllegalArgumentException("single-select answer must reference an option ID from this question");
         }
     }
 
+    /** 非空多选答案中的选项必须属于本题且互不重复，并遵守已配置的作答数量范围。 */
     private void validateMultipleValue(Object value) {
         if (!(value instanceof Collection<?> selectedOptionIds)) {
-            throw new IllegalArgumentException("value must be optionId collection");
+            throw new IllegalArgumentException("multiple-select answer must be an array of option IDs");
         }
-        if (minSelections != null && selectedOptionIds.size() < minSelections) {
-            throw new IllegalArgumentException("selected option count must be greater than or equal to minSelections");
+        int selectedCount = selectedOptionIds.size();
+        if (this.minSelections != null && selectedCount < this.minSelections) {
+            throw new IllegalArgumentException("selected option count must be at least " + this.minSelections);
         }
-        if (maxSelections != null && selectedOptionIds.size() > maxSelections) {
-            throw new IllegalArgumentException("selected option count must be less than or equal to maxSelections");
+        if (this.maxSelections != null && selectedCount > this.maxSelections) {
+            throw new IllegalArgumentException("selected option count must be at most " + this.maxSelections);
         }
 
         Set<String> validOptionIds = validOptionIds();
-        Set<String> selected = new HashSet<>();
+        Set<Object> selected = new HashSet<>();
         for (Object selectedOptionId : selectedOptionIds) {
-            if (!(selectedOptionId instanceof CharSequence optionId)) {
-                throw new IllegalArgumentException("selected optionId must be text");
+            if (!validOptionIds.contains(selectedOptionId)) {
+                throw new IllegalArgumentException("multiple-select answer must only contain option IDs from this question");
             }
-            String optionIdText = optionId.toString();
-            if (!validOptionIds.contains(optionIdText)) {
-                throw new IllegalArgumentException("value must only contain optionIds");
-            }
-            if (!selected.add(optionIdText)) {
-                throw new IllegalArgumentException("selected optionId must be unique");
+            if (!selected.add(selectedOptionId)) {
+                throw new IllegalArgumentException("an option must not be selected more than once");
             }
         }
     }
 
+    /** 收集本题定义的选项 ID，供单选和多选共用。 */
     private Set<String> validOptionIds() {
         Set<String> optionIds = new HashSet<>();
-        for (OptionDefinition option : options) {
+        for (OptionDefinition option : this.options) {
             optionIds.add(option.getOptionId());
         }
         return optionIds;
@@ -129,6 +146,7 @@ public class ChoiceColumn extends TableColumn {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class OptionDefinition {
+        private Integer index;
         private String optionId;
         private Boolean isImage;
         private String content;

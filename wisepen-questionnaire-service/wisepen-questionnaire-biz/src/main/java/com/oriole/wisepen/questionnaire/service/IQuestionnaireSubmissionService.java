@@ -1,11 +1,12 @@
 package com.oriole.wisepen.questionnaire.service;
 
 import com.oriole.wisepen.common.core.domain.PageR;
-import com.oriole.wisepen.questionnaire.api.domain.base.QuestionnaireDefinitionBase;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireSubmissionListRequest;
+import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireDefinitionResponse;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmissionDetailResponse;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmissionItemResponse;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmissionResponse;
+import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmitResponse;
 
 import java.util.List;
 import java.util.Map;
@@ -15,9 +16,9 @@ import java.util.Map;
  */
 public interface IQuestionnaireSubmissionService {
 
-    QuestionnaireDefinitionBase getQuestionnaireForFilling(String resourceId, Long userId);
+    QuestionnaireDefinitionResponse getQuestionnaireForFilling(String resourceId, Long userId);
 
-    String submitQuestionnaire(String resourceId, Map<String, Object> values, Long userId);
+    QuestionnaireSubmitResponse submitQuestionnaire(String resourceId, Map<String, Object> values, Long userId);
 
     List<QuestionnaireSubmissionItemResponse> listMySubmissions(String resourceId, Long userId);
 

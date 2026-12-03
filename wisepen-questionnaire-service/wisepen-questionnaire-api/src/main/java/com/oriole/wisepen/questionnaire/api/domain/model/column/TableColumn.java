@@ -23,6 +23,7 @@ public abstract class TableColumn {
     private String columnId;
     private String name;
     private String description;
+    private String answerExplanation;
     private Boolean required;
     private Object defaultValue;
 

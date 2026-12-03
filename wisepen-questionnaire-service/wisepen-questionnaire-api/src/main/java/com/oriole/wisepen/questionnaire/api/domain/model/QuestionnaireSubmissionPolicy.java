@@ -1,8 +1,5 @@
 package com.oriole.wisepen.questionnaire.api.domain.model;
 
-import com.oriole.wisepen.questionnaire.api.constant.QuestionnaireValidationMsg;
-import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -19,6 +16,7 @@ public class QuestionnaireSubmissionPolicy {
     private Integer maxSubmissionsPerUser;
     private Boolean draftAllowed;
     private Boolean editableAfterSubmit;
+    private Boolean showAnswersAfterSubmit;
 
     private LocalDateTime startTime;
     private LocalDateTime endTime;
