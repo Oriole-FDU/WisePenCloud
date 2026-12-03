@@ -34,17 +34,14 @@ public class ChoiceColumn extends TableColumn {
 
     /** 创建时给所有选项分配 ID。更新时给新选项分配 ID，已有选项沿用原题的 ID。 */
     public void assignOptionIds(TableColumn previousColumn) {
-        boolean isCreating = previousColumn == null;
-        if (options == null) {
-            if (isCreating) {
-                options = List.of();
-            }
+        if (this.options == null || this.options.isEmpty()) {
             return;
         }
 
+        boolean isCreating = previousColumn == null;
         Set<String> previousOptionIds = previousColumn instanceof ChoiceColumn previousChoice
                 && previousChoice.options != null ? previousChoice.validOptionIds() : Set.of();
-        for (OptionDefinition option : options) {
+        for (OptionDefinition option : this.options) {
             if (option == null) {
                 throw new IllegalArgumentException("option must not be null");
             }
@@ -60,28 +57,28 @@ public class ChoiceColumn extends TableColumn {
     /** 校验选择题的选项数量和作答数量范围。 */
     @Override
     public void validateDefinition() {
-        if (multiple == null) {
+        if (this.multiple == null) {
             throw new IllegalArgumentException(QuestionnaireValidationMsg.MULTIPLE_NOT_NULL);
         }
-        int optionCount = options == null ? 0 : options.size();
+        int optionCount = this.options == null ? 0 : this.options.size();
         if (optionCount == 0) {
             throw new IllegalArgumentException("option count must be at least 1");
         }
 
-        if (minSelections != null && minSelections < 1) {
+        if (this.minSelections != null && this.minSelections < 1) {
             throw new IllegalArgumentException("minSelections must be at least 1");
         }
-        int minMaxSelections = multiple ? 2 : 1;
-        if (maxSelections != null && maxSelections < minMaxSelections) {
+        int minMaxSelections = this.multiple ? 2 : 1;
+        if (this.maxSelections != null && this.maxSelections < minMaxSelections) {
             throw new IllegalArgumentException("maxSelections must be at least " + minMaxSelections);
         }
-        if (minSelections != null && maxSelections != null && minSelections > maxSelections) {
+        if (this.minSelections != null && this.maxSelections != null && this.minSelections > this.maxSelections) {
             throw new IllegalArgumentException("minSelections must not exceed maxSelections");
         }
-        if (minSelections != null && minSelections > optionCount) {
+        if (this.minSelections != null && this.minSelections > optionCount) {
             throw new IllegalArgumentException("minSelections must not exceed the option count");
         }
-        if (maxSelections != null && maxSelections > optionCount) {
+        if (this.maxSelections != null && this.maxSelections > optionCount) {
             throw new IllegalArgumentException("maxSelections must not exceed the option count");
         }
     }
@@ -90,13 +87,13 @@ public class ChoiceColumn extends TableColumn {
     @Override
     protected boolean isEmptyValue(Object value) {
         return super.isEmptyValue(value)
-                || (Boolean.TRUE.equals(multiple) && value instanceof Collection<?> values && values.isEmpty());
+                || (Boolean.TRUE.equals(this.multiple) && value instanceof Collection<?> values && values.isEmpty());
     }
 
     /** 对非空的作答或已配置的默认值，按单选或多选格式校验。 */
     @Override
     protected void validateNonEmptyValue(Object value) {
-        if (multiple) {
+        if (this.multiple) {
             validateMultipleValue(value);
             return;
         }
@@ -116,11 +113,11 @@ public class ChoiceColumn extends TableColumn {
             throw new IllegalArgumentException("multiple-select answer must be an array of option IDs");
         }
         int selectedCount = selectedOptionIds.size();
-        if (minSelections != null && selectedCount < minSelections) {
-            throw new IllegalArgumentException("selected option count must be at least " + minSelections);
+        if (this.minSelections != null && selectedCount < this.minSelections) {
+            throw new IllegalArgumentException("selected option count must be at least " + this.minSelections);
         }
-        if (maxSelections != null && selectedCount > maxSelections) {
-            throw new IllegalArgumentException("selected option count must be at most " + maxSelections);
+        if (this.maxSelections != null && selectedCount > this.maxSelections) {
+            throw new IllegalArgumentException("selected option count must be at most " + this.maxSelections);
         }
 
         Set<String> validOptionIds = validOptionIds();
@@ -138,7 +135,7 @@ public class ChoiceColumn extends TableColumn {
     /** 收集本题定义的选项 ID，供单选和多选共用。 */
     private Set<String> validOptionIds() {
         Set<String> optionIds = new HashSet<>();
-        for (OptionDefinition option : options) {
+        for (OptionDefinition option : this.options) {
             optionIds.add(option.getOptionId());
         }
         return optionIds;
