@@ -43,7 +43,7 @@ public class QuestionnaireDraftController {
             description = """
                     - 用途：在当前草稿添加一道题目。
                     - 请求：resourceId 和 version 标识草稿。column.type 指定题型，column 携带题目配置。创建时省略 columnId 和 optionId。选择题必传 column.multiple，false 为单选，true 为多选。选择题的 defaultValue 可在取得 optionId 后通过更新接口设置。
-                    - 约束：当前用户必须拥有 EDIT 动作，version 必须匹配当前 DRAFT 版本。题型配置和默认值必须合法，单选题至少配置一个选项，多选题至少配置两个选项，最多配置 26 个选项。
+                    - 约束：当前用户必须拥有 EDIT 动作，version 必须匹配当前 DRAFT 版本。题型配置和默认值必须合法。单选题和多选题均至少配置一个选项。多选题的 minSelections 和 maxSelections 可选，配置时分别至少为 1 和 2，且不能超过选项总数。只有一个选项的多选题应省略 maxSelections。两者均配置时，minSelections 不得超过 maxSelections。
                     - 处理：为题目和选择题的每个选项生成 UUID。required 省略时默认为 true，通过题目定义和默认值校验后保存。
                     - 失败：无 EDIT 权限 -> QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED；草稿版本不匹配或并发更新 -> QuestionnaireError.TABLE_VERSION_CONFLICT；目标状态非法 -> QuestionnaireError.TABLE_VERSION_STATUS_INVALID；题目定义或默认值非法 -> QuestionnaireError.TABLE_COLUMN_INVALID。
                     - 响应：data 为保存后的完整题目，包含新生成的 ID。
@@ -67,7 +67,7 @@ public class QuestionnaireDraftController {
             description = """
                     - 用途：保存一道现有题目的编辑内容。
                     - 请求：resourceId 和 version 标识草稿。column 传入含原 columnId 和 type 的完整题目定义。选择题必传 column.multiple，false 为单选，true 为多选。传入修改后的完整选项列表，已有选项携带原 optionId，新增选项省略 optionId。
-                    - 约束：当前用户必须拥有 EDIT 动作。题目必须存在，题型配置和默认值必须合法。单选题至少配置一个选项，多选题至少配置两个选项。
+                    - 约束：当前用户必须拥有 EDIT 动作。题目必须存在，题型配置和默认值必须合法。单选题和多选题均至少配置一个选项。多选题的 minSelections 和 maxSelections 可选，配置时分别至少为 1 和 2，且不能超过选项总数。只有一个选项的多选题应省略 maxSelections。两者均配置时，minSelections 不得超过 maxSelections。
                     - 处理：按 columnId 替换这道题目的定义。为新增选项生成 UUID，保留已有选项的 ID，移除列表中省略的旧选项。省略的可选题目字段清空。
                     - 失败：草稿版本不匹配或并发更新 -> QuestionnaireError.TABLE_VERSION_CONFLICT；题目不存在、配置或默认值非法 -> QuestionnaireError.TABLE_COLUMN_INVALID。
                     - 响应：data 为保存后的完整题目。

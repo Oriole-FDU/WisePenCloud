@@ -20,7 +20,6 @@ import java.util.Set;
 @SuperBuilder
 @EqualsAndHashCode(callSuper = true)
 public class ChoiceColumn extends TableColumn {
-    private static final int MAX_OPTIONS = 26;
 
     private List<OptionDefinition> options;
     private Boolean multiple;
@@ -33,11 +32,11 @@ public class ChoiceColumn extends TableColumn {
         return TableColumnType.CHOICE;
     }
 
-    /** 创建时给所有选项分配 ID。更新时给新选项分配 ID，原题已有的 ID 各可使用一次。 */
+    /** 创建时给所有选项分配 ID。更新时给新选项分配 ID，已有选项沿用原题的 ID。 */
     public void assignOptionIds(TableColumn previousColumn) {
-        boolean creating = previousColumn == null;
+        boolean isCreating = previousColumn == null;
         if (options == null) {
-            if (creating) {
+            if (isCreating) {
                 options = List.of();
             }
             return;
@@ -45,18 +44,15 @@ public class ChoiceColumn extends TableColumn {
 
         Set<String> previousOptionIds = previousColumn instanceof ChoiceColumn previousChoice
                 && previousChoice.options != null ? previousChoice.validOptionIds() : Set.of();
-        Set<String> submittedOptionIds = new HashSet<>();
         for (OptionDefinition option : options) {
             if (option == null) {
                 throw new IllegalArgumentException("option must not be null");
             }
             String optionId = option.getOptionId();
-            if (creating || optionId == null || optionId.isBlank()) {
+            if (isCreating || optionId == null || optionId.isBlank()) {
                 option.setOptionId(IdUtil.fastSimpleUUID());
             } else if (!previousOptionIds.contains(optionId)) {
                 throw new IllegalArgumentException("option ID not found in the current draft question: " + optionId);
-            } else if (!submittedOptionIds.add(optionId)) {
-                throw new IllegalArgumentException("duplicate option ID in this request: " + optionId);
             }
         }
     }
@@ -68,19 +64,16 @@ public class ChoiceColumn extends TableColumn {
             throw new IllegalArgumentException(QuestionnaireValidationMsg.MULTIPLE_NOT_NULL);
         }
         int optionCount = options == null ? 0 : options.size();
-        int minOptions = multiple ? 2 : 1;
-        if (optionCount < minOptions) {
-            throw new IllegalArgumentException("option count must be at least " + minOptions);
-        }
-        if (optionCount > MAX_OPTIONS) {
-            throw new IllegalArgumentException("option count must be at most " + MAX_OPTIONS);
+        if (optionCount == 0) {
+            throw new IllegalArgumentException("option count must be at least 1");
         }
 
-        if (minSelections != null && minSelections < 2) {
-            throw new IllegalArgumentException("minSelections must be at least 2");
+        if (minSelections != null && minSelections < 1) {
+            throw new IllegalArgumentException("minSelections must be at least 1");
         }
-        if (maxSelections != null && maxSelections < 1) {
-            throw new IllegalArgumentException("maxSelections must be at least 1");
+        int minMaxSelections = multiple ? 2 : 1;
+        if (maxSelections != null && maxSelections < minMaxSelections) {
+            throw new IllegalArgumentException("maxSelections must be at least " + minMaxSelections);
         }
         if (minSelections != null && maxSelections != null && minSelections > maxSelections) {
             throw new IllegalArgumentException("minSelections must not exceed maxSelections");
@@ -112,23 +105,17 @@ public class ChoiceColumn extends TableColumn {
 
     /** 单选答案是一个属于本题的选项 ID。 */
     private void validateSingleValue(Object value) {
-        if (!(value instanceof CharSequence optionId)) {
-            throw new IllegalArgumentException("single-select answer must be an option ID string");
-        }
-        if (!validOptionIds().contains(optionId.toString())) {
+        if (!validOptionIds().contains(value)) {
             throw new IllegalArgumentException("single-select answer must reference an option ID from this question");
         }
     }
 
-    /** 多选答案至少包含两个不同的本题选项，并遵守已配置的作答数量范围。 */
+    /** 非空多选答案中的选项必须属于本题且互不重复，并遵守已配置的作答数量范围。 */
     private void validateMultipleValue(Object value) {
         if (!(value instanceof Collection<?> selectedOptionIds)) {
             throw new IllegalArgumentException("multiple-select answer must be an array of option IDs");
         }
         int selectedCount = selectedOptionIds.size();
-        if (selectedCount < 2) {
-            throw new IllegalArgumentException("multiple-select answer must contain at least 2 options");
-        }
         if (minSelections != null && selectedCount < minSelections) {
             throw new IllegalArgumentException("selected option count must be at least " + minSelections);
         }
