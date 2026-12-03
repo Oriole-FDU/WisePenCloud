@@ -3,6 +3,7 @@ package com.oriole.wisepen.questionnaire.service.impl;
 import cn.hutool.core.bean.BeanUtil;
 import com.oriole.wisepen.common.core.domain.enums.GroupRoleType;
 import com.oriole.wisepen.common.core.exception.ServiceException;
+import com.oriole.wisepen.questionnaire.api.constant.QuestionnaireValidationMsg;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireCreateRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireDraftUpdateRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireForkRequest;
@@ -20,7 +21,10 @@ import com.oriole.wisepen.questionnaire.repository.TableRowRepository;
 import com.oriole.wisepen.questionnaire.repository.TableVersionRepository;
 import com.oriole.wisepen.questionnaire.service.IQuestionnaireService;
 import com.oriole.wisepen.resource.domain.dto.ResourceCreateReqDTO;
+import com.oriole.wisepen.resource.domain.dto.ResourceItemInfoResDTO;
+import com.oriole.wisepen.resource.enums.ResourceType;
 import com.oriole.wisepen.resource.feign.RemoteResourceService;
+import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -228,11 +232,29 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
         if (sourceTableVersion.getStatus() != TableVersionStatus.PUBLISHED) {
             throw new ServiceException(QuestionnaireError.TABLE_VERSION_STATUS_INVALID);
         }
+
+        List<ResourceItemInfoResDTO> sourceResources;
+        try {
+            sourceResources = remoteResourceService.listResourceBaseInfo(List.of(request.getResourceId())).getData();
+        } catch (FeignException e) {
+            log.error("questionnaire source resource lookup failed. sourceResourceId={} dependency=resourceService",
+                    request.getResourceId(), e);
+            throw new ServiceException(QuestionnaireError.QUESTIONNAIRE_GET_RESOURCE_FAILED);
+        }
+        if (sourceResources == null || sourceResources.isEmpty()) {
+            throw new ServiceException(QuestionnaireError.QUESTIONNAIRE_GET_RESOURCE_FAILED);
+        }
+        ResourceType sourceResourceType = sourceResources.getFirst().getResourceType();
+        if (sourceResourceType != ResourceType.QUESTIONNAIRE && sourceResourceType != ResourceType.EXAM) {
+            throw new ServiceException(QuestionnaireError.QUESTIONNAIRE_FORK_FAILED,
+                    QuestionnaireValidationMsg.RESOURCE_TYPE_NOT_SUPPORTED);
+        }
+
         String targetResourceId;
         try {
             targetResourceId = remoteResourceService.createResource(ResourceCreateReqDTO.builder()
                     .resourceName(request.getForkedResourceName())
-                    .resourceType(request.getResourceType())
+                    .resourceType(sourceResourceType)
                     .ownerId(forkedResourceOwnerId)
                     .build()).getData();
         } catch (Exception e) {

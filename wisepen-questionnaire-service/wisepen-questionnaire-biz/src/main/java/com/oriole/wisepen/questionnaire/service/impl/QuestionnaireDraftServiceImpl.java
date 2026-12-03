@@ -1,5 +1,6 @@
 package com.oriole.wisepen.questionnaire.service.impl;
 
+import cn.hutool.core.util.IdUtil;
 import com.oriole.wisepen.common.core.exception.ServiceException;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireColumnDeleteRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireColumnSaveRequest;
@@ -28,7 +29,6 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -42,7 +42,7 @@ public class QuestionnaireDraftServiceImpl implements IQuestionnaireDraftService
     public TableColumn createQuestionnaireColumn(QuestionnaireColumnSaveRequest request) {
         TableVersionEntity draft = requireEditableDraft(request.getResourceId(), request.getVersion());
         TableColumn column = request.getColumn();
-        column.setColumnId(UUID.randomUUID().toString());
+        column.setColumnId(IdUtil.fastSimpleUUID());
         if (column.getRequired() == null) {column.setRequired(true);}
         if (column instanceof ResourceColumn resource && resource.getMaxResources() == null) {resource.setMaxResources(1);}
 

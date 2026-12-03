@@ -198,11 +198,11 @@ public class QuestionnaireController {
             summary = "复制问卷",
             description = """
                     - 用途：基于已有问卷的已发布版本创建一份归当前用户所有的新问卷。
-                    - 请求：resourceId 指定源问卷。resourceType 必传，填写源资源的 QUESTIONNAIRE 或 EXAM。forkedResourceVersion 可选，未传时使用源问卷当前发布版本。forkedResourceName 是新资源名称。
-                    - 约束：当前用户必须已登录并拥有源资源 FORK 动作；Market 来源必须指定当前上架版本；源版本必须存在且为 PUBLISHED。
-                    - 处理：校验源版本 FORK 权限并按请求中的 resourceType 注册新资源，将源已发布版本的完整定义复制为 version=1 的 PUBLISHED，同时初始化内容相同的 version=2 DRAFT。不复制源作者、其他版本和答卷。
+                    - 请求：resourceId 指定源问卷。forkedResourceVersion 可选，未传时使用源问卷当前发布版本。forkedResourceName 是新资源名称。
+                    - 约束：当前用户必须已登录并拥有源资源 FORK 动作。Market 来源必须指定当前上架版本。源版本必须存在且为 PUBLISHED，源资源类型必须为 QUESTIONNAIRE 或 EXAM。
+                    - 处理：校验源版本 FORK 权限后，从资源服务读取源资源类型并用它注册新资源。将源已发布版本的完整定义复制为 version=1 的 PUBLISHED，同时初始化内容相同的 version=2 DRAFT。不复制源作者、其他版本和答卷。
                     - 失败：未登录 -> PermissionError.NOT_LOGIN；无 FORK 权限 -> QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED；源问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；
-                           源版本不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND；源版本未发布 -> QuestionnaireError.TABLE_VERSION_STATUS_INVALID；新资源注册失败 -> QuestionnaireError.QUESTIONNAIRE_REGISTER_RESOURCE_FAILED；本地复制失败 -> QuestionnaireError.QUESTIONNAIRE_FORK_FAILED。
+                           源版本不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND；源版本未发布 -> QuestionnaireError.TABLE_VERSION_STATUS_INVALID；查询源资源失败 -> QuestionnaireError.QUESTIONNAIRE_GET_RESOURCE_FAILED；新资源注册失败 -> QuestionnaireError.QUESTIONNAIRE_REGISTER_RESOURCE_FAILED；源类型不受支持或本地复制失败 -> QuestionnaireError.QUESTIONNAIRE_FORK_FAILED。
                     - 响应：返回新问卷资源 ID。
                     """
     )
