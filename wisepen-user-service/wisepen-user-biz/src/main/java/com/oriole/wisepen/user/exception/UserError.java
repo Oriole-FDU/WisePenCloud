@@ -51,6 +51,11 @@ public enum UserError implements IResult {
     // 小组相关异常
     GROUP_NOT_EXIST(3411, new ResultKey(BusinessDomain.USER, UserSubject.GROUP, ErrorReason.NOT_FOUND),"小组不存在"),
 
+    GROUP_OUTLINE_ROOT_IMMUTABLE(3412, new ResultKey(BusinessDomain.USER, UserSubject.COURSE_OUTLINE, ErrorReason.NOT_ALLOWED), "不能更换或清除课程大纲根节点"),
+    GROUP_OUTLINE_ROOT_INVALID(3413, new ResultKey(BusinessDomain.USER, UserSubject.COURSE_OUTLINE, ErrorReason.INVALID), "无法登记课程大纲根节点"),
+
+    COURSE_CREATE_REQUEST_CONFLICT(3414, new ResultKey(BusinessDomain.USER, UserSubject.COURSE_OUTLINE, ErrorReason.CONFLICT), "该建课请求已提交其他内容"),
+
     // 小组成员相关异常
     GROUP_MEMBER_NOT_FOUND(3511, new ResultKey(BusinessDomain.USER, UserSubject.GROUP_MEMBER, ErrorReason.NOT_FOUND),"小组成员不存在"),
     GROUP_MEMBER_ALREADY_EXISTS(3521, new ResultKey(BusinessDomain.USER, UserSubject.GROUP_MEMBER, ErrorReason.ALREADY_EXISTS),"小组成员已存在"),

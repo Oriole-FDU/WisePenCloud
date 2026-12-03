@@ -16,6 +16,10 @@ public interface ITagService {
     // 获取指定用户组下的完整 Tag 树
     List<TagTreeResponse> getTagTree(String groupId);
 
+    String ensureCourseOutlineRoot(String groupId, String creatorId);
+
+    void reserveCourseOutlineRoot(String groupId, String tagId);
+
     // 确保个人空间的系统路径节点存在
     void ensurePersonalSystemTags(String groupId);
 

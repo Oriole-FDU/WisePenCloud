@@ -9,6 +9,7 @@ public enum UserSubject implements IBusinessSubject {
     AUTH_VERIFICATION,
     USER,
     GROUP,
+    COURSE_OUTLINE,
     GROUP_MEMBER,
     INVITE,
     MESSAGE,

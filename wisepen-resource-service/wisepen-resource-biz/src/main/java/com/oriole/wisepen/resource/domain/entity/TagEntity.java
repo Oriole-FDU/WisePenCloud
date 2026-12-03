@@ -28,6 +28,8 @@ public class TagEntity extends TagInfoPermissionBase {
     // 祖先数组，例如：["root_id", "level1_id", "level2_id"], 用于子树查询和级联删除
     private List<String> ancestors;
 
+    private String lastCourseOutlineEdit;
+
     @CreatedDate
     private LocalDateTime createTime;
     @LastModifiedDate

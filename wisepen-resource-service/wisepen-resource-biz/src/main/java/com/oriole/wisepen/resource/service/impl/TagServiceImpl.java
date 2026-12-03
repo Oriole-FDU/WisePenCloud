@@ -2,6 +2,8 @@ package com.oriole.wisepen.resource.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.bean.copier.CopyOptions;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.oriole.wisepen.common.core.domain.enums.GroupType;
 import com.oriole.wisepen.common.core.exception.ServiceException;
 import com.oriole.wisepen.resource.constant.ResourceConstants;
@@ -22,18 +24,23 @@ import com.oriole.wisepen.resource.service.ITagService;
 import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
 import com.oriole.wisepen.system.api.enums.ClientEventType;
 import com.oriole.wisepen.system.api.enums.ResourceSpaceChangeType;
+import com.oriole.wisepen.user.api.domain.base.CourseOutlineMetadata;
 import com.oriole.wisepen.user.api.domain.base.GroupDisplayBase;
 import com.oriole.wisepen.user.api.domain.base.UserDisplayBase;
 import com.oriole.wisepen.user.api.feign.RemoteUserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.bson.types.ObjectId;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.ReplaceOptions;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -48,6 +55,8 @@ public class TagServiceImpl implements ITagService {
 
     private final TagRepository tagRepository;
     private final MongoTemplate mongoTemplate;
+    private final CourseOutlineWriteGuard outlineWriteGuard;
+    private final ObjectMapper objectMapper;
     private final RemoteUserService remoteUserService;
 
     private final ApplicationEventPublisher eventPublisher;
@@ -55,6 +64,12 @@ public class TagServiceImpl implements ITagService {
 
     @Override
     public String createTag(TagCreateRequest tagCreateRequest, String creatorUserId) {
+        return outlineWriteGuard.withLock(tagCreateRequest.getGroupId(),
+                lease -> createTagLocked(lease, tagCreateRequest, creatorUserId, null));
+    }
+
+    private String createTagLocked(CourseOutlineWriteGuard.Lease lease, TagCreateRequest tagCreateRequest,
+                                   String creatorUserId, String tagId) {
         String groupID = tagCreateRequest.getGroupId();
 
         // 检查是否是 Market 组
@@ -129,7 +144,9 @@ public class TagServiceImpl implements ITagService {
             entity.setAncestors(new ArrayList<>());
         }
 
-        TagEntity saved = tagRepository.save(entity);
+        entity.setTagId(tagId);
+        lease.checkActive();
+        TagEntity saved = tagId == null ? tagRepository.save(entity) : tagRepository.insert(entity);
         log.info("tag created. groupId={} parentId={} tagId={} isPath={}",
                 saved.getGroupId(), saved.getParentId(), saved.getTagId(), saved.getIsPath());
         publishResourceSpaceChanged(groupID, ResourceSpaceChangeType.TAG_CREATED, List.of(saved.getTagId()), saved.getParentId());
@@ -159,11 +176,17 @@ public class TagServiceImpl implements ITagService {
             }
         }
 
+        boolean personal = groupId.startsWith(ResourceConstants.PERSONAL_GROUP_PREFIX);
+        String registeredRoot = personal ? null : outlineWriteGuard.registeredRootId(groupId);
+        String reservedRoot = personal ? null : outlineWriteGuard.reservedRootId(groupId);
+
         // 转换为 DTO
         Map<Long, UserDisplayBase> finalCreatorInfoMap = creatorInfoMap;
         List<TagTreeResponse> tagTreeResponseList = allTags.stream().map(entity -> {
             TagTreeResponse tagTreeResponse = new TagTreeResponse();
             BeanUtil.copyProperties(entity, tagTreeResponse);
+            tagTreeResponse.setCourseOutlineRoot(
+                    entity.getTagId().equals(registeredRoot) || entity.getTagId().equals(reservedRoot));
             if (StringUtils.hasText(entity.getTagCreator())) {
                 tagTreeResponse.setCreatorInfo(finalCreatorInfoMap.get(Long.valueOf(entity.getTagCreator())));
             }
@@ -248,9 +271,42 @@ public class TagServiceImpl implements ITagService {
                 savedSystemPaths.stream().map(TagEntity::getTagName).toList());
     }
 
+    @Override
+    public String ensureCourseOutlineRoot(String groupId, String creatorId) {
+        return outlineWriteGuard.withLock(groupId, lease -> {
+            String rootId = outlineWriteGuard.reservedRootId(groupId);
+            if (rootId == null) {
+                rootId = new ObjectId().toHexString();
+                outlineWriteGuard.reserveRoot(lease, rootId);
+            }
+            if (tagRepository.findByGroupIdAndTagId(groupId, rootId).isPresent()) return rootId;
+            TagCreateRequest request = new TagCreateRequest();
+            request.setGroupId(groupId);
+            request.setTagName("大纲内容");
+            request.setParentId("0");
+            return createTagLocked(lease, request, creatorId, rootId);
+        });
+    }
+
+    @Override
+    public void reserveCourseOutlineRoot(String groupId, String tagId) {
+        outlineWriteGuard.run(groupId, lease -> {
+            TagEntity candidate = tagRepository.findByGroupIdAndTagId(groupId, tagId)
+                    .filter(tag -> "0".equals(tag.getParentId()) && Boolean.FALSE.equals(tag.getIsPath())
+                            && (tag.getAncestors() == null || tag.getAncestors().isEmpty())
+                            && !isSystemPathTagName(tag.getTagName()))
+                    .orElseThrow(() -> new ServiceException(ResourceError.COURSE_OUTLINE_ROOT_INVALID));
+            outlineWriteGuard.reserveRoot(lease, candidate.getTagId());
+        });
+    }
+
     // --- 更新 Tag (Update) ---
     @Override
     public void updateTag(TagUpdateRequest tagUpdateRequest) {
+        outlineWriteGuard.run(tagUpdateRequest.getGroupId(), lease -> updateTagLocked(lease, tagUpdateRequest));
+    }
+
+    private void updateTagLocked(CourseOutlineWriteGuard.Lease lease, TagUpdateRequest tagUpdateRequest) {
         String groupID = tagUpdateRequest.getGroupId();
         String targetId = tagUpdateRequest.getTargetTagId();
 
@@ -294,6 +350,7 @@ public class TagServiceImpl implements ITagService {
         boolean nameChanged = newName != null && !newName.equals(entity.getTagName());
 
         // 更新基本信息和权限策略
+        String previousMeta = entity.getTagMetaInfo();
         tagUpdateRequest.setIsPath(null); // IsPath始终不允许修改
         BeanUtil.copyProperties(tagUpdateRequest, entity, CopyOptions.create().ignoreNullValue()); // 非空时更新
         // 额外处理GrantedActions的Mask转换
@@ -301,7 +358,24 @@ public class TagServiceImpl implements ITagService {
             entity.setTaggedResourceGrantedActionsMask(ResourceAction.actionsToPermissionCode(tagUpdateRequest.getGrantedActions()));
         }
 
-        tagRepository.save(entity);
+        if (tagUpdateRequest.getSortOrder() != null) {
+            ObjectNode meta = CourseOutlineMetadata.object(objectMapper, entity.getTagMetaInfo());
+            if (meta == null) meta = objectMapper.createObjectNode();
+            if (!meta.has("schema")) meta.put("schema", "wisepen.tag-meta.v1");
+            meta.put("sortOrder", tagUpdateRequest.getSortOrder());
+            entity.setTagMetaInfo(meta.toString());
+        }
+        if (!CourseResourceOrder.read(objectMapper, previousMeta).equals(
+                CourseResourceOrder.read(objectMapper, entity.getTagMetaInfo()))) {
+            entity.setLastCourseOutlineEdit(UUID.randomUUID().toString());
+        }
+        Query target = lease.beforeExpiry(Query.query(Criteria.where("_id").is(targetId).and("groupId").is(groupID)));
+        entity.setUpdateTime(LocalDateTime.now());
+        if (mongoTemplate.replace(target, entity, ReplaceOptions.none(),
+                mongoTemplate.getCollectionName(TagEntity.class)).getMatchedCount() != 1) {
+            lease.checkActive();
+            throw new ServiceException(ResourceError.TAG_NODE_NOT_FOUND);
+        }
 
         log.info("tag updated. groupId={} tagId={} nameChanged={} permissionChanged={}",
                 groupID, targetId, nameChanged, isPermissionChanged);
@@ -318,6 +392,10 @@ public class TagServiceImpl implements ITagService {
 
     @Override
     public void moveTags(TagMoveRequest tagMoveRequest) {
+        outlineWriteGuard.run(tagMoveRequest.getGroupId(), lease -> moveTagsLocked(lease, tagMoveRequest));
+    }
+
+    private void moveTagsLocked(CourseOutlineWriteGuard.Lease lease, TagMoveRequest tagMoveRequest) {
         String groupID = tagMoveRequest.getGroupId();
         List<String> targetIds = tagMoveRequest.getTargetTagIds().stream()
                 .filter(StringUtils::hasText)
@@ -337,10 +415,13 @@ public class TagServiceImpl implements ITagService {
             throw new ServiceException(ResourceError.TAG_NODE_NOT_FOUND);
         }
 
-        // 如果父节点都没变直接返回
-        if (targetNodes.stream().allMatch(targetNode -> newParentId.equals(targetNode.getParentId()))) {
-            return;
-        }
+        // 在批量移动标签时找出所有被移动节点的子孙节点，准备一批要保存的实体
+        Query descendantsQuery = Query.query(Criteria.where("groupId").is(groupID)
+                .and("ancestors").in(targetIds));
+        List<TagEntity> descendants = mongoTemplate.find(descendantsQuery, TagEntity.class);
+        List<String> affectedTagIds = descendants.stream().map(TagEntity::getTagId).collect(Collectors.toList());
+        affectedTagIds.addAll(targetIds);
+        outlineWriteGuard.assertStructureAllowed(groupID, affectedTagIds);
 
         Set<String> targetIdSet = new LinkedHashSet<>(targetIds);
         for (TagEntity targetNode : targetNodes) {
@@ -403,16 +484,14 @@ public class TagServiceImpl implements ITagService {
             newParentAncestors.add(newParentId); // 新父节点的 ancestors + 新父节点自身
         }
 
-        // 在批量移动标签时找出所有被移动节点的子孙节点，准备一批要保存的实体
-        Query descendantsQuery = Query.query(Criteria.where("groupId").is(groupID)
-                .and("ancestors").in(targetIds));
-        List<TagEntity> descendants = mongoTemplate.find(descendantsQuery, TagEntity.class);
         List<TagEntity> entitiesToUpdate = new ArrayList<>();
 
         for (TagEntity targetNode : targetNodes) {
-            targetNode.setParentId(newParentId);
-            targetNode.setAncestors(new ArrayList<>(newParentAncestors));
-            entitiesToUpdate.add(targetNode);
+            if (!newParentId.equals(targetNode.getParentId()) || !newParentAncestors.equals(targetNode.getAncestors())) {
+                targetNode.setParentId(newParentId);
+                targetNode.setAncestors(new ArrayList<>(newParentAncestors));
+                entitiesToUpdate.add(targetNode);
+            }
         }
 
         // 遍历并重算所有子孙节点的 ancestors
@@ -433,15 +512,22 @@ public class TagServiceImpl implements ITagService {
                 );
             }
 
-            descendant.setAncestors(newDescendantAncestors);
-            entitiesToUpdate.add(descendant);
+            if (!newDescendantAncestors.equals(oldDescendantAncestors)) {
+                descendant.setAncestors(newDescendantAncestors);
+                entitiesToUpdate.add(descendant);
+            }
         }
 
-        // 批量更新到 MongoDB
-        tagRepository.saveAll(entitiesToUpdate);
-
-        List<String> affectedTagIds = descendants.stream().map(TagEntity::getTagId).collect(Collectors.toList());
-        affectedTagIds.addAll(targetIds);
+        if (entitiesToUpdate.isEmpty()) return;
+        for (TagEntity tag : entitiesToUpdate) {
+            Query target = lease.beforeExpiry(Query.query(Criteria.where("_id").is(tag.getTagId()).and("groupId").is(groupID)));
+            Update move = new Update().set("parentId", tag.getParentId()).set("ancestors", tag.getAncestors())
+                    .set("updateTime", LocalDateTime.now());
+            if (mongoTemplate.updateFirst(target, move, TagEntity.class).getMatchedCount() != 1) {
+                lease.checkActive();
+                throw new ServiceException(ResourceError.TAG_NODE_NOT_FOUND);
+            }
+        }
 
         // 如果是被移入回收站，触发Tag下所有资源的共享小组剥夺
         if (isNodeInTrash(groupID, newParentId) == TagType.TRASH) {
@@ -460,6 +546,10 @@ public class TagServiceImpl implements ITagService {
 
     @Override
     public void deleteTags(TagDeleteRequest tagDeleteRequest, Boolean forceDelete) {
+        outlineWriteGuard.run(tagDeleteRequest.getGroupId(), lease -> deleteTagsLocked(lease, tagDeleteRequest, forceDelete));
+    }
+
+    private void deleteTagsLocked(CourseOutlineWriteGuard.Lease lease, TagDeleteRequest tagDeleteRequest, Boolean forceDelete) {
         String groupID = tagDeleteRequest.getGroupId();
         List<String> targetIds = tagDeleteRequest.getTargetTagIds().stream()
                 .filter(StringUtils::hasText)
@@ -502,6 +592,7 @@ public class TagServiceImpl implements ITagService {
         ));
         List<TagEntity> deletedTags = mongoTemplate.find(deleteQuery, TagEntity.class);
         if (deletedTags.isEmpty()) return;
+        outlineWriteGuard.assertStructureAllowed(groupID, deletedTags.stream().map(TagEntity::getTagId).toList());
 
         // 找出本次直接删除目标里的路径节点
         Set<String> pathRootIds = targetNodes.stream()
@@ -523,7 +614,10 @@ public class TagServiceImpl implements ITagService {
         }
 
         // 删除自身和所有子孙节点
-        mongoTemplate.remove(deleteQuery, TagEntity.class);
+        if (mongoTemplate.remove(lease.beforeExpiry(deleteQuery), TagEntity.class).getDeletedCount() == 0) {
+            lease.checkActive();
+            return;
+        }
 
         // 发布彻底删除事件
         log.info("tags deleted. groupId={} rootCount={} tagIds={} cascadeCount={}",

@@ -11,6 +11,7 @@ import com.oriole.wisepen.common.log.annotation.Log;
 import com.oriole.wisepen.common.security.annotation.CheckRole;
 import com.oriole.wisepen.common.security.exception.PermissionError;
 import com.oriole.wisepen.common.security.exception.PermissionException;
+import com.oriole.wisepen.user.api.domain.dto.req.CourseCreateRequest;
 import com.oriole.wisepen.user.api.domain.dto.req.GroupAiBillingPolicyUpdateRequest;
 import com.oriole.wisepen.user.api.domain.dto.req.GroupCreateRequest;
 import com.oriole.wisepen.user.api.domain.dto.req.GroupDeleteRequest;
@@ -20,6 +21,7 @@ import com.oriole.wisepen.user.api.domain.dto.res.GroupDetailInfoResponse;
 import com.oriole.wisepen.user.api.domain.dto.res.GroupItemInfoResponse;
 import com.oriole.wisepen.user.api.enums.GroupRoleFilter;
 import com.oriole.wisepen.user.service.IGroupService;
+import com.oriole.wisepen.user.service.impl.CourseCreationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -36,6 +38,7 @@ import org.springframework.web.bind.annotation.*;
 public class GroupController {
 
 	private final IGroupService groupService;
+	private final CourseCreationService courseCreationService;
 
 	@Operation(
 			summary = "加入小组",
@@ -83,6 +86,23 @@ public class GroupController {
 		}
 
 		return R.ok(groupService.createGroup(req, SecurityContextHolder.getUserId()));
+	}
+
+	@Operation(summary = "创建课程", description = """
+			- 用途：创建高级小组及已登记的课程大纲根。
+			- 请求：requestId 标识本次提交，groupName、groupDesc、term 和 category 提供建课资料。
+			- 约束：当前用户必须已登录且能创建高级小组，同一发起人重试须使用原请求内容。
+			- 处理：确认小组和创建者成员关系，补齐资源服务根标签，保存根引用。
+			- 失败：身份不允许创建高级小组 -> PermissionError.UNAUTHORIZED；请求 ID 对应不同资料 -> UserError.COURSE_CREATE_REQUEST_CONFLICT。
+			- 响应：登记根后返回课程小组 ID。
+			""")
+	@Log(title = "创建课程", businessType = BusinessType.INSERT)
+	@PostMapping("/createCourse")
+	public R<Long> createCourse(@RequestBody @Valid CourseCreateRequest req) {
+		if (SecurityContextHolder.getIdentityType() == IdentityType.STUDENT) {
+			throw new PermissionException(PermissionError.UNAUTHORIZED);
+		}
+		return R.ok(courseCreationService.create(req, SecurityContextHolder.getUserId()));
 	}
 
 	@Operation(

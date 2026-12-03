@@ -150,6 +150,35 @@ public class InternalResourceItemController implements RemoteResourceService {
         return R.ok(tagService.ensurePersonalPath(dto.getTargetUserId(), dto.getFolderPath(), dto.isCreateIfAbsent()));
     }
 
+    @Override
+    @Operation(summary = "内部创建课程大纲根节点", description = """
+            - 用途：供用户服务在已确认高级小组后创建或找回大纲根。
+            - 请求：groupId 为课程小组 ID，creatorId 为建课发起人。
+            - 约束：调用方必须通过内部服务边界，小组已经创建。
+            - 处理：先保存根 ID 再创建顶层标签，同一小组再次调用可找回该标签。
+            - 失败：小组资料不可读 -> ResourceError.COURSE_OUTLINE_GROUP_UNAVAILABLE；该组内容正在更新 -> ResourceError.COURSE_OUTLINE_WRITE_BUSY。
+            - 响应：返回顶层大纲标签 ID。
+            """)
+    @PostMapping("/ensureCourseOutlineRoot")
+    public R<String> ensureCourseOutlineRoot(@RequestParam("groupId") Long groupId, @RequestParam("creatorId") Long creatorId) {
+        return R.ok(tagService.ensureCourseOutlineRoot(groupId.toString(), creatorId.toString()));
+    }
+
+    @Override
+    @Operation(summary = "内部保留课程大纲根节点", description = """
+            - 用途：在用户服务登记课程根引用前保护候选标签。
+            - 请求：groupId 和 tagId 指定候选根。
+            - 约束：调用方必须通过内部服务边界；标签必须属于本组且是顶层普通标签。
+            - 处理：在标签结构写入保护内校验并保留候选根，重复保留同一标签可成功。
+            - 失败：候选不符合要求 -> ResourceError.COURSE_OUTLINE_ROOT_INVALID；另一根已受保护 -> ResourceError.COURSE_OUTLINE_ROOT_PROTECTED。
+            - 响应：确认资源服务已保留该标签。
+            """)
+    @PostMapping("/reserveCourseOutlineRoot")
+    public R<Void> reserveCourseOutlineRoot(@RequestParam("groupId") Long groupId, @RequestParam("tagId") String tagId) {
+        tagService.reserveCourseOutlineRoot(groupId.toString(), tagId);
+        return R.ok();
+    }
+
     // 小组解散：软删除 Tag 树与配置
     @Operation(
             summary = "内部清理已解散小组资源",

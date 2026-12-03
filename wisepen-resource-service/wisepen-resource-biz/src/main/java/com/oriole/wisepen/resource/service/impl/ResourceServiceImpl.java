@@ -50,6 +50,7 @@ import com.oriole.wisepen.user.api.domain.base.UserDisplayBase;
 import com.oriole.wisepen.user.api.enums.ResourceGroupDashboardMetricType;
 import com.oriole.wisepen.user.api.feign.RemoteUserService;
 import lombok.Data;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,8 +59,10 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.ReplaceOptions;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
@@ -83,6 +86,7 @@ import static com.oriole.wisepen.resource.enums.ResourceAction.MARKET_FORBIDDEN_
 public class ResourceServiceImpl implements IResourceService {
 
     private final TagRepository tagRepository;
+    private final ObjectMapper objectMapper;
     private final ResourceItemRepository resourceItemRepository;
     private final CustomResourceItemRepository customResourceItemRepository;
     private final GroupResConfigRepository groupResConfigRepository;
@@ -94,6 +98,7 @@ public class ResourceServiceImpl implements IResourceService {
     private final IResourceEventPublisher eventPublisher;
     private final ResourceClientEventPublisher clientEventPublisher;
     private final MongoTemplate mongoTemplate;
+    private final CourseOutlineWriteGuard outlineWriteGuard;
 
     private final IGroupResService groupResService;
     private final ITagService tagService;
@@ -113,7 +118,7 @@ public class ResourceServiceImpl implements IResourceService {
         log.info("tag trashed event received. tagCount={} tagIds={}",
                 tagCount, summarizeIds(event.getTrashedTagIds()));
         try {
-            this.stripGroupPermission(event.getTrashedTagIds());
+            retryTagCleanup(() -> stripGroupPermission(event.getTrashedTagIds()));
         } catch (Exception e) {
             log.error("tag trashed event handling failed. tagCount={} tagIds={}",
                     tagCount, summarizeIds(event.getTrashedTagIds()), e);
@@ -139,10 +144,21 @@ public class ResourceServiceImpl implements IResourceService {
         log.info("tag deleted event received. tagCount={} tagIds={} isPathTag={}",
                 tagCount, summarizeIds(event.getDeletedTagIds()), event.getIsPathTag());
         try {
-            this.afterTagNodeDeleted(event.getDeletedTagIds(), event.getIsPersonalTag(), event.getIsPathTag());
+            retryTagCleanup(() -> afterTagNodeDeleted(event.getDeletedTagIds(), event.getIsPersonalTag(), event.getIsPathTag()));
         } catch (Exception e) {
             log.error("tag deleted event handling failed. tagCount={} tagIds={} isPathTag={}",
                     tagCount, summarizeIds(event.getDeletedTagIds()), event.getIsPathTag(), e);
+        }
+    }
+
+    private void retryTagCleanup(Runnable cleanup) {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                cleanup.run();
+                return;
+            } catch (OptimisticLockingFailureException e) {
+                if (attempt == 2) throw e;
+            }
         }
     }
 
@@ -288,6 +304,7 @@ public class ResourceServiceImpl implements IResourceService {
         ResourceTagUpdateMode resolvedMode = mode == null ? ResourceTagUpdateMode.REPLACE : mode;
         List<ResourceItemEntity> entities = findValidResourceEntities(resourceIds);
         List<ResourceItemEntity> trashedEntities = new ArrayList<>();
+        Map<String, List<String>> marketGroups = new HashMap<>();
 
         for (ResourceItemEntity entity : entities) {
             List<String> targetTagIds = resolveTargetTagIds(
@@ -314,21 +331,16 @@ public class ResourceServiceImpl implements IResourceService {
             boolean isTrashed = tagService.isNodeInTrash(groupId, pathTags.getFirst().getTagId()) != ITagService.TagType.NOT_IN_TRASH;
 
             if (isTrashed) {
-                // 移入回收站会卸载除了个人组的所有节点，如果此前有发布到市场，则还需移除市场索引
-                entity.getGroupBinds().stream()
-                        .filter(bind -> bind.getMarketSaleInfo() != null)
-                        .forEach(bind -> applicationEventPublisher.publishEvent(new MarketResourceIndexDeleteByResourceAndGroupEvent(
-                                entity.getResourceId(), bind.getGroupId())));
-                entity.getGroupBinds().removeIf(bind -> !bind.getGroupId().startsWith(ResourceConstants.PERSONAL_GROUP_PREFIX));
-                entity.setOverrideGrantedActionsMask(null);
-                entity.setSpecifiedUsersGrantedActionsMask(null);
-                entity.setComputedGroupAcls(null);
+                marketGroups.put(entity.getResourceId(), detachSharedGroups(entity));
                 trashedEntities.add(entity);
             }
             entity.setGroupBinds(updateResourceGroupBinds(entity.getGroupBinds(), groupId, targetTagIds));
         }
 
-        resourceItemRepository.saveAll(entities);
+        for (ResourceItemEntity entity : entities) {
+            resourceItemRepository.save(entity);
+            publishMarketIndexDeletes(entity.getResourceId(), marketGroups.getOrDefault(entity.getResourceId(), List.of()));
+        }
         log.info("resource tags changed. affectedResources={} affectedResourceIds={} groupId={} tagCount={}",
                 entities.size(),
                 summarizeIds(entities.stream().map(ResourceItemEntity::getResourceId).toList()),
@@ -345,13 +357,15 @@ public class ResourceServiceImpl implements IResourceService {
     @Deprecated
     // 此方法已弃用，相关职责由 mountResourcesToGroup unmountGroupResources moveResourcesInGroup 替代
     public void updateGroupResourceTags(List<String> resourceIds, String groupId, String userId, GroupRoleType groupRole, List<String> tagIds, ResourceTagUpdateMode mode) {
-        List<ResourceItemEntity> entities = findValidResourceEntities(resourceIds);
-        updateGroupResourceTagsByEntities(entities, groupId, userId, groupRole, tagIds, mode);
+        outlineWriteGuard.run(groupId, lease -> updateGroupResourceTagsLocked(
+                lease, findValidResourceEntities(resourceIds), groupId, userId, groupRole, tagIds, mode));
     }
 
     @Deprecated
     // 此方法已弃用，相关职责由 mountResourcesToGroup unmountGroupResources moveResourcesInGroup 替代
-    private void updateGroupResourceTagsByEntities(List<ResourceItemEntity> entities, String groupId, String userId, GroupRoleType groupRole, List<String> tagIds, ResourceTagUpdateMode mode) {
+    private void updateGroupResourceTagsLocked(CourseOutlineWriteGuard.Lease lease, List<ResourceItemEntity> entities,
+                                               String groupId, String userId, GroupRoleType groupRole,
+                                               List<String> tagIds, ResourceTagUpdateMode mode) {
         ResourceTagUpdateMode resolvedMode = mode == null ? ResourceTagUpdateMode.REPLACE : mode;
         if (tagIds != null && !tagIds.isEmpty()) {
             // 查找并检查Tag
@@ -372,20 +386,31 @@ public class ResourceServiceImpl implements IResourceService {
         FileOrganizationLogic logic = resolvedMode != ResourceTagUpdateMode.REMOVE && tagIds != null && !tagIds.isEmpty()
                 ? groupResService.getFileOrgLogic(groupId)
                 : null;
+        Map<String, List<String>> expectedTags = new LinkedHashMap<>();
+        Map<String, List<String>> desiredTags = new LinkedHashMap<>();
         for (ResourceItemEntity entity : entities) {
-            List<String> targetTagIds = resolveTargetTagIds(
-                    entity.getGroupBinds().stream()
-                            .filter(bind -> groupId.equals(bind.getGroupId()))
-                            .findFirst().map(GroupTagBind::getTagIds).orElse(Collections.emptyList()),
-                    tagIds, resolvedMode
-            );
+            List<String> before = entity.getGroupBinds().stream().filter(bind -> groupId.equals(bind.getGroupId()))
+                    .findFirst().map(GroupTagBind::getTagIds).orElse(null);
+            List<String> after = resolveTargetTagIds(before == null ? List.of() : before, tagIds, resolvedMode);
             // 小组 FOLDER 模式：同一小组内每个资源至多挂载一个标签
-            if (FileOrganizationLogic.FOLDER == logic && targetTagIds.size() > 1) {
+            if (FileOrganizationLogic.FOLDER == logic && after.size() > 1) {
                 throw new ServiceException(ResourceError.CANNOT_BIND_MULTIPLE_RESOURCE_TAGS_IN_FOLDER_MODE);
             }
-            entity.setGroupBinds(updateResourceGroupBinds(entity.getGroupBinds(), groupId, targetTagIds));
+            expectedTags.put(entity.getResourceId(), before);
+            desiredTags.put(entity.getResourceId(), after == null ? List.of() : after);
         }
-        resourceItemRepository.saveAll(entities);
+        String marker = UUID.randomUUID().toString();
+        for (var change : desiredTags.entrySet()) {
+            String resourceId = change.getKey();
+            List<String> before = expectedTags.get(resourceId);
+            List<String> after = change.getValue();
+            if (before == null && after.isEmpty()) continue;
+            Query target = lease.beforeExpiry(Query.query(Criteria.where("_id").is(resourceId).and("deletedAt").is(null)));
+            if (!customResourceItemRepository.compareAndSetGroupTags(target, groupId, before, after, marker)) {
+                lease.checkActive();
+                throw new ServiceException(ResourceError.COURSE_OUTLINE_EDIT_CONFLICT);
+            }
+        }
         log.info("resource tags changed. affectedResources={} affectedResourceIds={} groupId={} tagCount={}",
                 entities.size(),
                 summarizeIds(entities.stream().map(ResourceItemEntity::getResourceId).toList()),
@@ -592,10 +617,21 @@ public class ResourceServiceImpl implements IResourceService {
             }
         }
 
-        Pageable pageable = PageRequest.of(page - 1, size, Sort.by(sortDir.toSpringDirection(), sortBy.getDbField()));
+        Sort sort = Sort.by(sortDir.toSpringDirection(), sortBy.getDbField());
+        List<String> resourceOrder = List.of();
+        if (sortBy == ResourceSortBy.TAG_RESOURCE_ORDER) {
+            if (tagIds == null || tagIds.size() != 1) {
+                throw new ServiceException(ResourceError.COURSE_OUTLINE_EDIT_INVALID);
+            }
+            TagEntity section = tagRepository.findByGroupIdAndTagId(groupId, tagIds.getFirst())
+                    .orElseThrow(() -> new ServiceException(ResourceError.TAG_NODE_NOT_FOUND));
+            resourceOrder = CourseResourceOrder.read(objectMapper, section.getTagMetaInfo());
+            sort = Sort.by(Sort.Direction.DESC, "updateTime").and(Sort.by("_id"));
+        }
+        Pageable pageable = PageRequest.of(page - 1, size, sort);
 
         Page<ResourceItemEntity> entityPage = customResourceItemRepository.findAccessibleResources(
-                currentUserId, groupId, userGroupRole, tagIds, excludeTrashIds, tagQueryLogicMode, resourceType, pageable);
+                currentUserId, groupId, userGroupRole, tagIds, excludeTrashIds, tagQueryLogicMode, resourceType, pageable, resourceOrder);
 
         // 批量组装 ResourceItemResponse（不需要再权限过滤）
         // 不检查 Market 版本
@@ -712,7 +748,7 @@ public class ResourceServiceImpl implements IResourceService {
         }
         for (ResourceItemEntity entity : entities) {
             entity.setDeletedAt(LocalDateTime.now());
-            mongoTemplate.save(entity, RESOURCE_TRASH_COLLECTION); // 插入到回收集合（用于审计）中
+            archiveResource(entity);
             // 软删除时发布搜索索引删除事件，以避免可以被搜索到
             applicationEventPublisher.publishEvent(new ResourceIndexDeleteEvent(
                     entity.getResourceId()));
@@ -727,6 +763,11 @@ public class ResourceServiceImpl implements IResourceService {
             clientEventPublisher.publish(ClientEventType.RESOURCE_DELETED, entity.getResourceId(), null);
             publishResourceSpaceChanged(entity, ResourceSpaceChangeType.RESOURCE_DELETED);
         });
+    }
+
+    private void archiveResource(ResourceItemEntity entity) {
+        mongoTemplate.replace(Query.query(Criteria.where("_id").is(entity.getResourceId())), entity,
+                ReplaceOptions.replaceOptions().upsert(), RESOURCE_TRASH_COLLECTION);
     }
 
     @Override
@@ -831,15 +872,14 @@ public class ResourceServiceImpl implements IResourceService {
             for (ResourceItemEntity entity : affectedBinds) {
                 // 插入到回收集合（用于审计）中
                 entity.setDeletedAt(LocalDateTime.now());
-                mongoTemplate.save(entity, RESOURCE_TRASH_COLLECTION);
+                archiveResource(entity);
+                resourceItemRepository.delete(entity);
                 // 软删除时发布搜索索引删除事件，以避免可以被搜索到
                 applicationEventPublisher.publishEvent(new ResourceIndexDeleteEvent(
                         entity.getResourceId()));
                 applicationEventPublisher.publishEvent(new MarketResourceIndexDeleteByResourceEvent(
                         entity.getResourceId()));
             }
-            // 从业务表中物理擦除
-            resourceItemRepository.deleteAll(affectedBinds);
             List<String> trashedResourceIds = affectedBinds.stream()
                     .map(ResourceItemEntity::getResourceId).collect(Collectors.toList());
             log.info("resources deleted. mode=soft count={} resourceIds={}",
@@ -896,25 +936,31 @@ public class ResourceServiceImpl implements IResourceService {
 
         if (!affectedResources.isEmpty()) {
             for (ResourceItemEntity entity : affectedResources) {
-                // 移入回收站会卸载除了个人组的所有节点，如果此前有发布到市场，则还需移除市场索引
-                entity.getGroupBinds().stream()
-                        .filter(bind -> bind.getMarketSaleInfo() != null)
-                        .forEach(bind -> applicationEventPublisher.publishEvent(new MarketResourceIndexDeleteByResourceAndGroupEvent(
-                                entity.getResourceId(), bind.getGroupId())));
-                entity.getGroupBinds().removeIf(bind -> !bind.getGroupId().startsWith(ResourceConstants.PERSONAL_GROUP_PREFIX));
-                entity.setOverrideGrantedActionsMask(null);
-                entity.setSpecifiedUsersGrantedActionsMask(null);
-                entity.setComputedGroupAcls(null);
+                List<String> marketGroups = detachSharedGroups(entity);
+                resourceItemRepository.save(entity);
+                publishMarketIndexDeletes(entity.getResourceId(), marketGroups);
+                eventPublisher.publishAclRecalculateEvent(entity.getResourceId(), "STRIP_GROUP_PERMISSION");
             }
-            resourceItemRepository.saveAll(affectedResources);
             List<String> affectedResourceIds = affectedResources.stream()
                     .map(ResourceItemEntity::getResourceId).collect(Collectors.toList());
             log.info("group permission stripped. affectedResources={} affectedResourceIds={}",
                     affectedResources.size(), summarizeIds(affectedResourceIds));
-            for (ResourceItemEntity entity : affectedResources) {
-                eventPublisher.publishAclRecalculateEvent(entity.getResourceId(), "STRIP_GROUP_PERMISSION");
-            }
         }
+    }
+
+    private List<String> detachSharedGroups(ResourceItemEntity entity) {
+        List<String> marketGroups = entity.getGroupBinds().stream().filter(bind -> bind.getMarketSaleInfo() != null)
+                .map(GroupTagBind::getGroupId).toList();
+        entity.getGroupBinds().removeIf(bind -> !bind.getGroupId().startsWith(ResourceConstants.PERSONAL_GROUP_PREFIX));
+        entity.setOverrideGrantedActionsMask(null);
+        entity.setSpecifiedUsersGrantedActionsMask(null);
+        entity.setComputedGroupAcls(null);
+        return marketGroups;
+    }
+
+    private void publishMarketIndexDeletes(String resourceId, List<String> groupIds) {
+        groupIds.forEach(groupId -> applicationEventPublisher.publishEvent(
+                new MarketResourceIndexDeleteByResourceAndGroupEvent(resourceId, groupId)));
     }
 
     @Override

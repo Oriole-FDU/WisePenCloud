@@ -8,6 +8,8 @@ import com.oriole.wisepen.common.core.exception.ServiceException;
 import com.oriole.wisepen.common.log.annotation.Log;
 import com.oriole.wisepen.common.security.annotation.CheckRole;
 import com.oriole.wisepen.resource.constant.ResourceConstants;
+import com.oriole.wisepen.resource.domain.dto.req.CourseOutlineBindingRequest;
+import com.oriole.wisepen.resource.domain.dto.req.CourseOutlineEditRequest;
 import com.oriole.wisepen.resource.domain.dto.req.ResourcePlacementGroupMountRequest;
 import com.oriole.wisepen.resource.domain.dto.req.ResourcePlacementGroupMoveRequest;
 import com.oriole.wisepen.resource.domain.dto.req.ResourcePlacementGroupUnmountRequest;
@@ -18,6 +20,7 @@ import com.oriole.wisepen.resource.domain.dto.res.ResourcePlacementResponse;
 import com.oriole.wisepen.resource.exception.ResourceError;
 import com.oriole.wisepen.resource.service.IResourcePlacementService;
 import com.oriole.wisepen.resource.service.IResourceService;
+import com.oriole.wisepen.resource.service.impl.CourseOutlineEditService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +31,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 @Tag(name = "资源挂载", description = "个人与小组资源挂载位置维护")
 @RestController
@@ -39,6 +44,37 @@ public class ResourcePlacementController {
 
     private final IResourcePlacementService resourcePlacementService;
     private final IResourceService resourceService;
+    private final CourseOutlineEditService courseOutlineEditService;
+
+    @Operation(summary = "读取课程资源挂载", description = """
+            - 用途：获取待挂载资源在课程小组内的现有挂载位置。
+            - 请求：groupId 和 resourceIds 指定目标小组及资源。
+            - 约束：当前用户必须是小组 OWNER 或 ADMIN。
+            - 处理：批量读取目标组的有序标签 ID。
+            - 失败：小组写入权限不足 -> PermissionError.PERMISSION_DENIED；资源不存在 -> ResourceError.RESOURCE_NOT_FOUND。
+            - 响应：按资源 ID 返回其在该组中的有序标签列表。
+            """)
+    @PostMapping("/getCourseOutlineBindings")
+    public R<Map<String, List<String>>> getCourseOutlineBindings(@Validated @RequestBody CourseOutlineBindingRequest req) {
+        SecurityContextHolder.assertGroupRole(Long.valueOf(req.groupId()), GroupRoleType.OWNER, GroupRoleType.ADMIN);
+        return R.ok(courseOutlineEditService.readBindings(req.groupId(), req.resourceIds(), SecurityContextHolder.getUserId().toString()));
+    }
+
+    @Operation(summary = "保存课程资源挂载和排序", description = """
+            - 用途：在一次课程编辑中保存挂载位置及相关章节的资源顺序。
+            - 请求：requestId 标识编辑，placements 和 orders 提供变更及编辑依据。
+            - 约束：当前用户必须是小组 OWNER 或 ADMIN；涉及章节必须位于已登记的大纲根下。
+            - 处理：校验快照，保存挂载与顺序，按原请求 ID 确认已写入的步骤。
+            - 失败：数据已被修改 -> ResourceError.COURSE_OUTLINE_EDIT_CONFLICT；挂载已保存但排序待续 -> ResourceError.COURSE_OUTLINE_SORT_PENDING。
+            - 响应：所有步骤保存后返回成功。
+            """)
+    @Log(title = "保存课程资源挂载和排序", businessType = BusinessType.UPDATE)
+    @PostMapping("/editCourseOutline")
+    public R<Void> editCourseOutline(@Validated @RequestBody CourseOutlineEditRequest req) {
+        SecurityContextHolder.assertGroupRole(Long.valueOf(req.groupId()), GroupRoleType.OWNER, GroupRoleType.ADMIN);
+        courseOutlineEditService.edit(req, SecurityContextHolder.getUserId().toString());
+        return R.ok();
+    }
 
     @Operation(
             summary = "移动个人资源路径标签",
