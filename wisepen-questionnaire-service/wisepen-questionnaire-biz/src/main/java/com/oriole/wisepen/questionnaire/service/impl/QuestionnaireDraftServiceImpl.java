@@ -1,11 +1,13 @@
 package com.oriole.wisepen.questionnaire.service.impl;
 
+import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.IdUtil;
 import com.oriole.wisepen.common.core.exception.ServiceException;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireColumnDeleteRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireColumnSaveRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireDraftSettingsUpdateRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnairePagesUpdateRequest;
+import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireVersionInfoResponse;
 import com.oriole.wisepen.questionnaire.api.domain.model.QuestionnairePageDefinition;
 import com.oriole.wisepen.questionnaire.api.domain.model.QuestionnairePageDefinition.QuestionnaireColumnItem;
 import com.oriole.wisepen.questionnaire.api.domain.model.QuestionnaireSubmissionPolicy;
@@ -37,6 +39,13 @@ public class QuestionnaireDraftServiceImpl implements IQuestionnaireDraftService
     private final TableRepository tableRepository;
     private final TableVersionRepository tableVersionRepository;
     private final CustomTableVersionRepository customTableVersionRepository;
+
+    @Override
+    public QuestionnaireVersionInfoResponse getQuestionnaireDraft(String resourceId, Integer draftVersion) {
+        TableVersionEntity draft = tableVersionRepository.findByResourceIdAndVersion(resourceId, draftVersion)
+                .orElseThrow(() -> new ServiceException(QuestionnaireError.TABLE_VERSION_NOT_FOUND));
+        return BeanUtil.copyProperties(draft, QuestionnaireVersionInfoResponse.class);
+    }
 
     @Override
     public TableColumn createQuestionnaireColumn(QuestionnaireColumnSaveRequest request) {
@@ -177,6 +186,11 @@ public class QuestionnaireDraftServiceImpl implements IQuestionnaireDraftService
         QuestionnaireSubmissionPolicy policy = request.getSubmissionPolicy();
         if (policy.getStartTime() != null && policy.getEndTime() != null && policy.getStartTime().isAfter(policy.getEndTime())) {
             throw new ServiceException(QuestionnaireError.SUBMISSION_POLICY_INVALID, "submission time range invalid");
+        }
+        Integer maxSubmissionsPerUser = policy.getMaxSubmissionsPerUser();
+        if (Boolean.TRUE.equals(policy.getShowAnswersAfterSubmit()) && (maxSubmissionsPerUser == null || maxSubmissionsPerUser <= 0)) {
+            throw new ServiceException(QuestionnaireError.SUBMISSION_POLICY_INVALID,
+                    "开启提交后查看答案时，每人最大提交次数必须设置且为正整数");
         }
         Update update = Update.update("submissionPolicy", policy);
         if (request.getDescription() != null) {

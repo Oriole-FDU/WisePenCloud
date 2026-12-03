@@ -35,7 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 
-@Tag(name = "问卷", description = "问卷创建、复制、设计、发布和定义查询")
+@Tag(name = "问卷", description = "问卷创建、复制、发布和已发布定义查询")
 @RestController
 @RequestMapping("/questionnaire")
 @RequiredArgsConstructor
@@ -63,44 +63,6 @@ public class QuestionnaireController {
         String resourceId = questionnaireService.createQuestionnaire(
                 request, SecurityContextHolder.getUserId().toString(), SecurityContextHolder.getGroupRoleMap());
         return R.ok(resourceId);
-    }
-
-    @Operation(
-            summary = "获取问卷草稿",
-            description = """
-                    - 用途：为问卷编辑页提供当前可编辑草稿及资源信息。
-                    - 请求：resourceId 指定问卷资源。
-                    - 约束：当前用户必须已登录并拥有目标资源 EDIT 动作；草稿版本固定为当前发布版本加 1。
-                    - 处理：获取资源详情并校验 EDIT 权限，读取主档作者及当前草稿，批量补充作者展示信息；不修改问卷数据。
-                    - 失败：未登录 -> PermissionError.NOT_LOGIN；资源不存在 -> ResourceError.RESOURCE_NOT_FOUND；无 EDIT 权限 -> QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED；
-                           问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；草稿不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND。
-                    - 响应：resourceInfo 返回资源详情，questionnaireVersionInfo 返回草稿版本号及完整问卷定义，内含 questionnaireType。authorsDisplay 返回作者 ID 到展示信息的映射，查询失败时为 null。
-                    """
-    )
-    @CheckRole
-    @GetMapping("/getQuestionnaireDraft")
-    public R<QuestionnaireInfoResponse> getQuestionnaireDraft(@RequestParam String resourceId) {
-        ResourceItemResponse resourceInfo = remoteResourceService.getResourceInfo(new ResourceInfoGetReqDTO(
-                resourceId, SecurityContextHolder.getUserId(), SecurityContextHolder.getGroupRoleMap(), null)).getData();
-        if (resourceInfo == null || resourceInfo.getCurrentActions() == null || !resourceInfo.getCurrentActions().contains(ResourceAction.EDIT)) {
-            throw new ServiceException(QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED);
-        }
-
-        TableEntity questionnaireInfo = questionnaireService.getQuestionnaireInfo(resourceId);
-        QuestionnaireVersionInfoResponse questionnaireVersionInfo = questionnaireService.getQuestionnaireDraft(resourceId, questionnaireInfo.getVersion() + 1);
-
-        Map<Long, UserDisplayBase> authorsDisplay = null;
-        try {
-            authorsDisplay = remoteUserService.getUserDisplayInfo(questionnaireInfo.getAuthors()).getData();
-        } catch (Exception ignored) {
-        }
-
-        QuestionnaireInfoResponse response = QuestionnaireInfoResponse.builder()
-                .resourceInfo(resourceInfo)
-                .questionnaireVersionInfo(questionnaireVersionInfo)
-                .authorsDisplay(authorsDisplay)
-                .build();
-        return R.ok(response);
     }
 
     @Operation(
@@ -137,7 +99,7 @@ public class QuestionnaireController {
                     - 处理：获取资源详情并校验 VIEW 权限，读取主档作者及指定或当前发布版本，批量补充作者展示信息；不返回草稿，不创建答卷。
                     - 失败：未登录 -> PermissionError.NOT_LOGIN；资源不存在 -> ResourceError.RESOURCE_NOT_FOUND；无 VIEW 权限 -> ResourceError.RESOURCE_PERMISSION_DENIED；
                                     问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；目标版本不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND；目标版本未发布 -> QuestionnaireError.TABLE_VERSION_STATUS_INVALID。
-                    - 响应：resourceInfo 返回资源详情，questionnaireVersionInfo 返回实际读取的版本号及完整问卷定义，内含 questionnaireType。authorsDisplay 返回主档作者的展示信息，查询失败时为 null。
+                    - 响应：resourceInfo 返回资源详情，questionnaireVersionInfo 返回实际读取的版本号及完整问卷定义，包含 questionnaireType 和题目配置。EXAM 题目配置包含标准答案 defaultValue 和解析 answerExplanation。authorsDisplay 返回主档作者的展示信息，查询失败时为 null。
                     """
     )
     @CheckRole

@@ -10,33 +10,84 @@ import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireColumnDe
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireColumnSaveRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireDraftSettingsUpdateRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnairePagesUpdateRequest;
+import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireInfoResponse;
+import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireVersionInfoResponse;
 import com.oriole.wisepen.questionnaire.api.domain.model.QuestionnairePageDefinition;
 import com.oriole.wisepen.questionnaire.api.domain.model.column.TableColumn;
+import com.oriole.wisepen.questionnaire.domain.entity.TableEntity;
 import com.oriole.wisepen.questionnaire.exception.QuestionnaireError;
 import com.oriole.wisepen.questionnaire.service.IQuestionnaireDraftService;
+import com.oriole.wisepen.questionnaire.service.IQuestionnaireService;
 import com.oriole.wisepen.resource.domain.dto.ResourceCheckPermissionReqDTO;
 import com.oriole.wisepen.resource.domain.dto.ResourceCheckPermissionResDTO;
+import com.oriole.wisepen.resource.domain.dto.ResourceInfoGetReqDTO;
+import com.oriole.wisepen.resource.domain.dto.res.ResourceItemResponse;
 import com.oriole.wisepen.resource.enums.ResourceAction;
 import com.oriole.wisepen.resource.feign.RemoteResourceService;
+import com.oriole.wisepen.user.api.domain.base.UserDisplayBase;
+import com.oriole.wisepen.user.api.feign.RemoteUserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
-@Tag(name = "问卷草稿", description = "问卷草稿的题目、页面与提交策略编辑")
+@Tag(name = "问卷草稿", description = "问卷草稿查询及题目、页面与提交策略编辑")
 @RestController
 @RequestMapping("/questionnaire")
 @RequiredArgsConstructor
 @Validated
 public class QuestionnaireDraftController {
     private final IQuestionnaireDraftService questionnaireDraftService;
+    private final IQuestionnaireService questionnaireService;
     private final RemoteResourceService remoteResourceService;
+    private final RemoteUserService remoteUserService;
+
+    @Operation(
+            summary = "获取问卷草稿",
+            description = """
+                    - 用途：为问卷编辑页提供当前可编辑草稿及资源信息。
+                    - 请求：resourceId 指定问卷资源。
+                    - 约束：当前用户必须已登录并拥有目标资源 EDIT 动作；草稿版本固定为当前发布版本加 1。
+                    - 处理：获取资源详情并校验 EDIT 权限，读取主档作者及当前草稿，批量补充作者展示信息；不修改问卷数据。
+                    - 失败：未登录 -> PermissionError.NOT_LOGIN；资源不存在 -> ResourceError.RESOURCE_NOT_FOUND；无 EDIT 权限 -> QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED；
+                           问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；草稿不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND。
+                    - 响应：resourceInfo 返回资源详情，questionnaireVersionInfo 返回草稿版本号及完整问卷定义，内含 questionnaireType。authorsDisplay 返回作者 ID 到展示信息的映射，查询失败时为 null。
+                    """
+    )
+    @CheckRole
+    @GetMapping("/getQuestionnaireDraft")
+    public R<QuestionnaireInfoResponse> getQuestionnaireDraft(@RequestParam String resourceId) {
+        ResourceItemResponse resourceInfo = remoteResourceService.getResourceInfo(new ResourceInfoGetReqDTO(
+                resourceId, SecurityContextHolder.getUserId(), SecurityContextHolder.getGroupRoleMap(), null)).getData();
+        if (resourceInfo == null || resourceInfo.getCurrentActions() == null || !resourceInfo.getCurrentActions().contains(ResourceAction.EDIT)) {
+            throw new ServiceException(QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED);
+        }
+
+        TableEntity questionnaireInfo = questionnaireService.getQuestionnaireInfo(resourceId);
+        QuestionnaireVersionInfoResponse questionnaireVersionInfo = questionnaireDraftService.getQuestionnaireDraft(resourceId, questionnaireInfo.getVersion() + 1);
+
+        Map<Long, UserDisplayBase> authorsDisplay = null;
+        try {
+            authorsDisplay = remoteUserService.getUserDisplayInfo(questionnaireInfo.getAuthors()).getData();
+        } catch (Exception ignored) {
+        }
+
+        QuestionnaireInfoResponse response = QuestionnaireInfoResponse.builder()
+                .resourceInfo(resourceInfo)
+                .questionnaireVersionInfo(questionnaireVersionInfo)
+                .authorsDisplay(authorsDisplay)
+                .build();
+        return R.ok(response);
+    }
 
     @Operation(
             summary = "创建草稿题目",
@@ -139,10 +190,10 @@ public class QuestionnaireDraftController {
             summary = "更新草稿提交策略",
             description = """
                     - 用途：保存当前草稿的填写和提交规则、问卷描述及提交完成文案。
-                    - 请求：resourceId 和 version 标识草稿。submissionPolicy 传完整策略，maxSubmissionsPerUser 为 null 表示不限次数。description 和 completionMessage 可选，省略或为 null 时保留原值，空字符串清空对应字段。
-                    - 约束：当前用户必须拥有 EDIT 动作。开始和结束时间同时设置时，开始时间不得晚于结束时间。
+                    - 请求：resourceId 和 version 标识草稿。submissionPolicy 传完整策略，maxSubmissionsPerUser 为 null 表示不限次数，showAnswersAfterSubmit 仅在为 true 时开启。description 和 completionMessage 可选，省略或为 null 时保留原值，空字符串清空对应字段。
+                    - 约束：当前用户必须拥有 EDIT 动作。开始和结束时间同时设置时，开始时间不得晚于结束时间。showAnswersAfterSubmit 为 true 时，maxSubmissionsPerUser 必须为正整数。
                     - 处理：更新草稿的提交策略，并保存一同提交的问卷描述和完成文案。
-                    - 失败：草稿版本不匹配或并发更新 -> QuestionnaireError.TABLE_VERSION_CONFLICT；时间范围非法 -> QuestionnaireError.SUBMISSION_POLICY_INVALID。
+                    - 失败：草稿版本不匹配或并发更新 -> QuestionnaireError.TABLE_VERSION_CONFLICT；时间范围或答案展示配置非法 -> QuestionnaireError.SUBMISSION_POLICY_INVALID。
                     - 响应：成功时返回空结果。
                     """
     )

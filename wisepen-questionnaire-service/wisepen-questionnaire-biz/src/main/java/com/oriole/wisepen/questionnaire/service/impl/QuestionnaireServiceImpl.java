@@ -75,6 +75,7 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
                             .maxSubmissionsPerUser(1)
                             .draftAllowed(true)
                             .editableAfterSubmit(false)
+                            .showAnswersAfterSubmit(false)
                             .build())
                     .build());
         } catch (Exception e) {
@@ -83,13 +84,6 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
             throw new ServiceException(QuestionnaireError.QUESTIONNAIRE_INITIALIZATION_FAILED);
         }
         return resourceId;
-    }
-
-    @Override
-    public QuestionnaireVersionInfoResponse getQuestionnaireDraft(String resourceId, Integer draftVersion) {
-        TableVersionEntity draft = tableVersionRepository.findByResourceIdAndVersion(resourceId, draftVersion)
-                .orElseThrow(() -> new ServiceException(QuestionnaireError.TABLE_VERSION_NOT_FOUND));
-        return BeanUtil.copyProperties(draft, QuestionnaireVersionInfoResponse.class);
     }
 
     @Transactional

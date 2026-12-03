@@ -24,7 +24,5 @@ public interface IQuestionnaireService {
 
     TableEntity getQuestionnaireInfo(String resourceId);
 
-    QuestionnaireVersionInfoResponse getQuestionnaireDraft(String resourceId, Integer draftVersion);
-
     String forkQuestionnaire(QuestionnaireForkRequest request, String forkedResourceOwnerId);
 }
