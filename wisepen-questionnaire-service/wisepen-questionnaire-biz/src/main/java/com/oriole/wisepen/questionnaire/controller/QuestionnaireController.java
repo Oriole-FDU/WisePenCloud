@@ -50,10 +50,10 @@ public class QuestionnaireController {
             summary = "创建问卷",
             description = """
                     - 用途：创建归当前用户所有、可继续设计和发布的问卷。
-                    - 请求：title 是资源标题；description 和 mountTargetTagId 可选，后者指定资源挂载标签。
+                    - 请求：title 是资源标题。resourceType 必传，取值为 QUESTIONNAIRE 或 EXAM。description 和 mountTargetTagId 可选，后者指定资源挂载标签。
                     - 约束：当前用户必须已登录，title 不能为空。
-                    - 处理：注册 QUESTIONNAIRE 资源，将 description 写入 version=1 草稿；记录创建者为作者，初始化 columns 和 pages 均为空列表的草稿及默认提交策略。
-                    - 失败：未登录 -> PermissionError.NOT_LOGIN；资源注册失败 -> QuestionnaireError.QUESTIONNAIRE_REGISTER_RESOURCE_FAILED；本地数据初始化失败 -> QuestionnaireError.QUESTIONNAIRE_INITIALIZATION_FAILED。
+                    - 处理：注册指定类型的资源，将 description 写入 version=1 草稿。记录创建者为作者，初始化 columns 和 pages 均为空列表的草稿及默认提交策略。
+                    - 失败：未登录 -> PermissionError.NOT_LOGIN；资源类型不受支持 -> CommonError.REQUEST_PARAM_INVALID；资源注册失败 -> QuestionnaireError.QUESTIONNAIRE_REGISTER_RESOURCE_FAILED；本地数据初始化失败 -> QuestionnaireError.QUESTIONNAIRE_INITIALIZATION_FAILED。
                     - 响应：返回问卷资源 ID。
                     """
     )
@@ -75,7 +75,7 @@ public class QuestionnaireController {
                     - 处理：获取资源详情并校验 EDIT 权限，读取主档作者及当前草稿，批量补充作者展示信息；不修改问卷数据。
                     - 失败：未登录 -> PermissionError.NOT_LOGIN；资源不存在 -> ResourceError.RESOURCE_NOT_FOUND；无 EDIT 权限 -> QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED；
                            问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；草稿不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND。
-                    - 响应：resourceInfo 返回资源详情，questionnaireVersionInfo 返回草稿版本号、描述及完整问卷定义，authorsDisplay 返回作者 ID 到展示信息的映射；作者信息查询失败时为 null。
+                    - 响应：resourceInfo 返回资源详情（包含 resourceType），questionnaireVersionInfo 返回草稿版本号、描述及完整问卷定义，authorsDisplay 返回作者 ID 到展示信息的映射；作者信息查询失败时为 null。
                     """
     )
     @CheckRole
@@ -196,9 +196,9 @@ public class QuestionnaireController {
             summary = "复制问卷",
             description = """
                     - 用途：基于已有问卷的已发布版本创建一份归当前用户所有的新问卷。
-                    - 请求：resourceId 指定源问卷；forkedResourceVersion 可选，未传时使用源问卷当前发布版本；forkedResourceName 是新资源名称。
+                    - 请求：resourceId 指定源问卷。resourceType 必传，填写源资源的 QUESTIONNAIRE 或 EXAM。forkedResourceVersion 可选，未传时使用源问卷当前发布版本。forkedResourceName 是新资源名称。
                     - 约束：当前用户必须已登录并拥有源资源 FORK 动作；Market 来源必须指定当前上架版本；源版本必须存在且为 PUBLISHED。
-                    - 处理：校验源版本 FORK 权限并注册新资源，将源已发布版本的完整定义复制为 version=1 的 PUBLISHED，同时初始化内容相同的 version=2 DRAFT；不复制源作者、其他版本和答卷。
+                    - 处理：校验源版本 FORK 权限并按请求中的 resourceType 注册新资源，将源已发布版本的完整定义复制为 version=1 的 PUBLISHED，同时初始化内容相同的 version=2 DRAFT。不复制源作者、其他版本和答卷。
                     - 失败：未登录 -> PermissionError.NOT_LOGIN；无 FORK 权限 -> QuestionnaireError.QUESTIONNAIRE_PERMISSION_DENIED；源问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；
                            源版本不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND；源版本未发布 -> QuestionnaireError.TABLE_VERSION_STATUS_INVALID；新资源注册失败 -> QuestionnaireError.QUESTIONNAIRE_REGISTER_RESOURCE_FAILED；本地复制失败 -> QuestionnaireError.QUESTIONNAIRE_FORK_FAILED。
                     - 响应：返回新问卷资源 ID。

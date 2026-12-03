@@ -37,9 +37,11 @@ public class ResourceDeletedConsumer {
     public void onResourceDeleted(ResourceDeletedMessage message) {
         Map<ResourceType, List<String>> typedMap = message.getTypedResourceIds();
         List<String> resourceIds = new ArrayList<>();
-        List<String> idsForType = typedMap.get(ResourceType.QUESTIONNAIRE);
-        if (idsForType != null && !idsForType.isEmpty()) {
-            resourceIds.addAll(idsForType);
+        for (ResourceType resourceType : List.of(ResourceType.QUESTIONNAIRE, ResourceType.EXAM)) {
+            List<String> idsForType = typedMap.get(resourceType);
+            if (idsForType != null) {
+                resourceIds.addAll(idsForType);
+            }
         }
         log.info("questionnaire delete event received. topic={} count={} questionnaireIds={}",
                 TOPIC_RESOURCE_PHYSICAL_DESTROY, resourceIds.size(), summarizeIds(resourceIds));

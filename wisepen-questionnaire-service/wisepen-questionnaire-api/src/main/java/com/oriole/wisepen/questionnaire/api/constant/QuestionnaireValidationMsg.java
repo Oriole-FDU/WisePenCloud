@@ -2,6 +2,7 @@ package com.oriole.wisepen.questionnaire.api.constant;
 
 public interface QuestionnaireValidationMsg {
     String RESOURCE_ID_NOT_BLANK = "资源ID不能为空";
+    String RESOURCE_TYPE_NOT_SUPPORTED = "资源类型仅支持 QUESTIONNAIRE 或 EXAM";
     String SUBMISSION_ID_NOT_BLANK = "答卷ID不能为空";
     String PAGE_MIN_INVALID = "页码不能小于1";
     String SIZE_MIN_INVALID = "每页条数不能小于1";

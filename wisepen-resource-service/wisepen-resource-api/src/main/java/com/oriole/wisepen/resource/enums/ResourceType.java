@@ -38,6 +38,8 @@ public enum ResourceType {
     AGENT(32, "AGENT", "agent"),
     /** 无扩展名的问卷，由问卷服务管理 */
     QUESTIONNAIRE(33, "QUESTIONNAIRE", "questionnaire"),
+    /** 无扩展名的测试，由问卷服务管理 */
+    EXAM(34, "EXAM", "exam"),
 
     /** 未知资源，兜底 */
     UNKNOWN(99, "UNKNOWN", "unknown");

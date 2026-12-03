@@ -20,7 +20,6 @@ import com.oriole.wisepen.questionnaire.repository.TableRowRepository;
 import com.oriole.wisepen.questionnaire.repository.TableVersionRepository;
 import com.oriole.wisepen.questionnaire.service.IQuestionnaireService;
 import com.oriole.wisepen.resource.domain.dto.ResourceCreateReqDTO;
-import com.oriole.wisepen.resource.enums.ResourceType;
 import com.oriole.wisepen.resource.feign.RemoteResourceService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -46,12 +45,12 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
     @Transactional
     @Override
     public String createQuestionnaire(QuestionnaireCreateRequest request, String userId, Map<Long, GroupRoleType> groupRoles) {
-        // 向资源服务注册 QUESTIONNAIRE 类型资源
+        // 向资源服务注册 QUESTIONNAIRE 或 EXAM 类型资源
         String resourceId;
         try {
             resourceId = remoteResourceService.createResource(ResourceCreateReqDTO.builder()
                     .resourceName(request.getTitle())
-                    .resourceType(ResourceType.QUESTIONNAIRE)
+                    .resourceType(request.getResourceType())
                     .ownerId(userId)
                     .ownerGroupRoles(groupRoles)
                     .mountTargetTagId(request.getMountTargetTagId())
@@ -228,12 +227,11 @@ public class QuestionnaireServiceImpl implements IQuestionnaireService {
         if (sourceTableVersion.getStatus() != TableVersionStatus.PUBLISHED) {
             throw new ServiceException(QuestionnaireError.TABLE_VERSION_STATUS_INVALID);
         }
-
         String targetResourceId;
         try {
             targetResourceId = remoteResourceService.createResource(ResourceCreateReqDTO.builder()
                     .resourceName(request.getForkedResourceName())
-                    .resourceType(ResourceType.QUESTIONNAIRE)
+                    .resourceType(request.getResourceType())
                     .ownerId(forkedResourceOwnerId)
                     .build()).getData();
         } catch (Exception e) {
