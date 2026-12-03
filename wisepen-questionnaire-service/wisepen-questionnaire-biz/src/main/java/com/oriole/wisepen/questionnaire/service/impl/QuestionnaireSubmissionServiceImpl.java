@@ -3,13 +3,13 @@ package com.oriole.wisepen.questionnaire.service.impl;
 import cn.hutool.core.bean.BeanUtil;
 import com.oriole.wisepen.common.core.domain.PageR;
 import com.oriole.wisepen.common.core.exception.ServiceException;
+import com.oriole.wisepen.questionnaire.api.domain.base.QuestionnaireDefinitionBase;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireSubmissionListRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireDefinitionResponse;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmissionDetailResponse;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmissionItemResponse;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmissionResponse;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmitResponse;
-import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireVersionInfoResponse;
 import com.oriole.wisepen.questionnaire.api.domain.model.QuestionnaireSubmissionPolicy;
 import com.oriole.wisepen.questionnaire.api.domain.model.column.TableColumn;
 import com.oriole.wisepen.questionnaire.api.validation.QuestionnaireSubmissionQueryValidator;
@@ -45,8 +45,10 @@ public class QuestionnaireSubmissionServiceImpl implements IQuestionnaireSubmiss
     private final QuestionnaireSubmissionQueryValidator queryValidator;
 
     @Override
-    public QuestionnaireVersionInfoResponse getQuestionnaireForFilling(String resourceId, Integer version, Long userId, ResourceType resourceType) {
-        TableVersionEntity tableVersion = tableVersionRepository.findByResourceIdAndVersion(resourceId, version)
+    public QuestionnaireDefinitionBase getQuestionnaireForFilling(String resourceId, Long userId, ResourceType resourceType) {
+        TableEntity table = tableRepository.findById(resourceId)
+                .orElseThrow(() -> new ServiceException(QuestionnaireError.TABLE_NOT_FOUND));
+        TableVersionEntity tableVersion = tableVersionRepository.findByResourceIdAndVersion(resourceId, table.getVersion())
                 .orElseThrow(() -> new ServiceException(QuestionnaireError.TABLE_VERSION_NOT_FOUND));
 
         QuestionnaireSubmissionPolicy submissionPolicy = tableVersion.getSubmissionPolicy();
@@ -65,7 +67,7 @@ public class QuestionnaireSubmissionServiceImpl implements IQuestionnaireSubmiss
         if (resourceType == ResourceType.EXAM) {
             tableVersion = clearDefaultValues(tableVersion);
         }
-        return BeanUtil.copyProperties(tableVersion, QuestionnaireVersionInfoResponse.class);
+        return BeanUtil.copyProperties(tableVersion, QuestionnaireDefinitionBase.class);
     }
 
     @Transactional
@@ -242,6 +244,10 @@ public class QuestionnaireSubmissionServiceImpl implements IQuestionnaireSubmiss
         log.info("questionnaire submissions deleted. resourceId={} count={}", resourceId, deletedCount);
     }
 
+    /**
+     * 复制问卷版本及各题型定义，生成跳过 defaultValue 的测试填写视图。
+     * 测试题的 defaultValue 用于保存标准答案，作答前对填写者隐藏。
+     */
     private TableVersionEntity clearDefaultValues(TableVersionEntity tableVersion) {
         TableVersionEntity fillingVersion = BeanUtil.copyProperties(tableVersion, TableVersionEntity.class);
         fillingVersion.setColumns(tableVersion.getColumns().stream()

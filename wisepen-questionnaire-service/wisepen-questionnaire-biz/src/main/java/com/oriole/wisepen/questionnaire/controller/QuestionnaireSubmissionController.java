@@ -1,5 +1,6 @@
 package com.oriole.wisepen.questionnaire.controller;
 
+import cn.hutool.core.bean.BeanUtil;
 import com.oriole.wisepen.common.core.context.SecurityContextHolder;
 import com.oriole.wisepen.common.core.domain.PageR;
 import com.oriole.wisepen.common.core.domain.R;
@@ -7,6 +8,7 @@ import com.oriole.wisepen.common.core.domain.enums.BusinessType;
 import com.oriole.wisepen.common.core.exception.ServiceException;
 import com.oriole.wisepen.common.log.annotation.Log;
 import com.oriole.wisepen.common.security.annotation.CheckRole;
+import com.oriole.wisepen.questionnaire.api.domain.base.QuestionnaireDefinitionBase;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireSubmissionListRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireSubmissionSaveRequest;
 import com.oriole.wisepen.questionnaire.api.domain.dto.req.QuestionnaireSubmissionUpdateRequest;
@@ -14,11 +16,8 @@ import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmissi
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmissionItemResponse;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmissionResponse;
 import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireSubmitResponse;
-import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireInfoResponse;
-import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireVersionInfoResponse;
-import com.oriole.wisepen.questionnaire.domain.entity.TableEntity;
+import com.oriole.wisepen.questionnaire.api.domain.dto.res.QuestionnaireDefinitionResponse;
 import com.oriole.wisepen.questionnaire.exception.QuestionnaireError;
-import com.oriole.wisepen.questionnaire.service.IQuestionnaireService;
 import com.oriole.wisepen.questionnaire.service.IQuestionnaireSubmissionService;
 import com.oriole.wisepen.resource.domain.dto.ResourceCheckPermissionReqDTO;
 import com.oriole.wisepen.resource.domain.dto.ResourceCheckPermissionResDTO;
@@ -26,8 +25,6 @@ import com.oriole.wisepen.resource.domain.dto.ResourceInfoGetReqDTO;
 import com.oriole.wisepen.resource.domain.dto.res.ResourceItemResponse;
 import com.oriole.wisepen.resource.enums.ResourceAction;
 import com.oriole.wisepen.resource.feign.RemoteResourceService;
-import com.oriole.wisepen.user.api.domain.base.UserDisplayBase;
-import com.oriole.wisepen.user.api.feign.RemoteUserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -40,7 +37,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.Map;
 
 @Tag(name = "问卷答卷", description = "问卷填写、提交与答卷查询")
 @RestController
@@ -51,8 +47,6 @@ public class QuestionnaireSubmissionController {
 
     private final IQuestionnaireSubmissionService questionnaireSubmissionService;
     private final RemoteResourceService remoteResourceService;
-    private final IQuestionnaireService questionnaireService;
-    private final RemoteUserService remoteUserService;
 
     @Operation(
             summary = "获取可填写问卷",
@@ -63,32 +57,20 @@ public class QuestionnaireSubmissionController {
                     - 处理：获取当前发布的问卷定义，校验开始时间、结束时间及当前用户提交次数；不创建或修改答卷。
                     - 失败：未登录 -> PermissionError.NOT_LOGIN；资源不存在 -> ResourceError.RESOURCE_NOT_FOUND；无 VIEW 权限 -> ResourceError.RESOURCE_PERMISSION_DENIED；问卷主档不存在 -> QuestionnaireError.TABLE_NOT_FOUND；
                            当前发布版本不存在 -> QuestionnaireError.TABLE_VERSION_NOT_FOUND；填写尚未开始 -> QuestionnaireError.SUBMISSION_NOT_STARTED；填写已结束 -> QuestionnaireError.SUBMISSION_ENDED；已达提交次数上限 -> QuestionnaireError.SUBMISSION_LIMIT_REACHED。
-                    - 响应：resourceInfo 返回资源详情，questionnaireVersionInfo 返回当前发布版本号及填写用问卷定义，authorsDisplay 返回作者展示信息。EXAM 题目的 defaultValue 为 null。
+                    - 响应：返回问卷定义。EXAM 题目的 defaultValue 为 null。
                     """
     )
     @CheckRole
     @GetMapping("/getQuestionnaireForFilling")
-    public R<QuestionnaireInfoResponse> getQuestionnaireForFilling(@RequestParam String resourceId) {
+    public R<QuestionnaireDefinitionResponse> getQuestionnaireForFilling(@RequestParam String resourceId) {
         Long userId = SecurityContextHolder.getUserId();
         // 若无权限将抛出异常，此处无需重复鉴权
         ResourceItemResponse resourceInfo = remoteResourceService.getResourceInfo(new ResourceInfoGetReqDTO(
                 resourceId, userId, SecurityContextHolder.getGroupRoleMap(), null)).getData();
 
-        TableEntity questionnaireInfo = questionnaireService.getQuestionnaireInfo(resourceId);
-        QuestionnaireVersionInfoResponse questionnaireVersionInfo = questionnaireSubmissionService.getQuestionnaireForFilling(
-                resourceId, questionnaireInfo.getVersion(), userId, resourceInfo.getResourceType());
-
-        Map<Long, UserDisplayBase> authorsDisplay = null;
-        try {
-            authorsDisplay = remoteUserService.getUserDisplayInfo(questionnaireInfo.getAuthors()).getData();
-        } catch (Exception ignored) {
-        }
-
-        QuestionnaireInfoResponse response = QuestionnaireInfoResponse.builder()
-                .resourceInfo(resourceInfo)
-                .questionnaireVersionInfo(questionnaireVersionInfo)
-                .authorsDisplay(authorsDisplay)
-                .build();
+        QuestionnaireDefinitionBase questionnaireInfo = questionnaireSubmissionService.getQuestionnaireForFilling(
+                resourceId, userId, resourceInfo.getResourceType());
+        QuestionnaireDefinitionResponse response = BeanUtil.copyProperties(questionnaireInfo, QuestionnaireDefinitionResponse.class);
         return R.ok(response);
     }
 
