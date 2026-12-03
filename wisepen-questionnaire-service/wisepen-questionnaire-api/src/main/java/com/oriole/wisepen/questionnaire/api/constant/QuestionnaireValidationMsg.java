@@ -14,6 +14,9 @@ public interface QuestionnaireValidationMsg {
     String TITLE_NOT_BLANK = "标题不能为空";
     String COLUMN_ID_NOT_BLANK = "字段ID不能为空";
     String COLUMNS_NOT_NULL = "题目列表不能为空";
+    String COLUMN_NOT_NULL = "题目定义不能为空";
+    String MULTIPLE_NOT_NULL = "选择题的单选或多选设置不能为空";
+    String PAGES_NOT_NULL = "页面列表不能为空";
     String SUBMISSION_POLICY_NOT_NULL = "提交策略不能为空";
     String PAGE_NUMBER_NOT_NULL = "分页页码不能为空";
     String SIZE_NOT_NULL = "每页条数不能为空";
