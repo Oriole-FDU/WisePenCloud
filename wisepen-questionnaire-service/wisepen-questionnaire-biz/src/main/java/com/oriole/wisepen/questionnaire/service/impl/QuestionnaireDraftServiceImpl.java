@@ -70,9 +70,7 @@ public class QuestionnaireDraftServiceImpl implements IQuestionnaireDraftService
 
         List<TableColumn> columns = new ArrayList<>(draft.getColumns());
         columns.add(column);
-        if (!customTableVersionRepository.updateDraft(draft, Update.update("columns", columns))) {
-            throw new ServiceException(QuestionnaireError.TABLE_VERSION_CONFLICT, "草稿已变更，请刷新后重试");
-        }
+        customTableVersionRepository.updateDraft(draft, Update.update("columns", columns));
         return column;
     }
 
@@ -101,9 +99,7 @@ public class QuestionnaireDraftServiceImpl implements IQuestionnaireDraftService
         }
 
         columns.set(columnIndex, column);
-        if (!customTableVersionRepository.updateDraft(draft, Update.update("columns", columns))) {
-            throw new ServiceException(QuestionnaireError.TABLE_VERSION_CONFLICT, "草稿已变更，请刷新后重试");
-        }
+        customTableVersionRepository.updateDraft(draft, Update.update("columns", columns));
         return column;
     }
 
@@ -124,9 +120,7 @@ public class QuestionnaireDraftServiceImpl implements IQuestionnaireDraftService
             }
             update.set("pages", draft.getPages());
         }
-        if (!customTableVersionRepository.updateDraft(draft, update)) {
-            throw new ServiceException(QuestionnaireError.TABLE_VERSION_CONFLICT, "草稿已变更，请刷新后重试");
-        }
+        customTableVersionRepository.updateDraft(draft, update);
     }
 
     @Override
@@ -173,9 +167,7 @@ public class QuestionnaireDraftServiceImpl implements IQuestionnaireDraftService
             }
             page.setItems(items);
         }
-        if (!customTableVersionRepository.updateDraft(draft, Update.update("pages", pages))) {
-            throw new ServiceException(QuestionnaireError.TABLE_VERSION_CONFLICT, "草稿已变更，请刷新后重试");
-        }
+        customTableVersionRepository.updateDraft(draft, Update.update("pages", pages));
         return pages;
     }
 
@@ -199,9 +191,7 @@ public class QuestionnaireDraftServiceImpl implements IQuestionnaireDraftService
         if (request.getCompletionMessage() != null) {
             update.set("completionMessage", request.getCompletionMessage());
         }
-        if (!customTableVersionRepository.updateDraft(draft, update)) {
-            throw new ServiceException(QuestionnaireError.TABLE_VERSION_CONFLICT, "草稿已变更，请刷新后重试");
-        }
+        customTableVersionRepository.updateDraft(draft, update);
     }
 
     /**
