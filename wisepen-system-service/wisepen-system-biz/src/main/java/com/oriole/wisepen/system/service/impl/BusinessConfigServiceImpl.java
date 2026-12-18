@@ -257,7 +257,7 @@ public class BusinessConfigServiceImpl implements BusinessConfigService {
         try {
             // 执行服务端 CAS 发布
             published = nacosConfigManager.getConfigService().publishConfigCas(
-                    definition.getDataId(), definition.getGroup(), newYamlContent, "yaml", currentRevision
+                    definition.getDataId(), definition.getGroup(), newYamlContent, currentRevision, "yaml"
             );
         } catch (NacosException exception) {
             log.error("business config publish failed. configCode={} dataId={} group={}",
