@@ -57,7 +57,8 @@ public class AdminUserController {
                     """
     )
     @GetMapping("/getUserList")
-    @Log(title = "管理员查询用户列表", businessType = BusinessType.SELECT)
+    @Log(title = "管理员查询用户列表", businessType = BusinessType.SELECT,
+            isSaveRequestData = false, isSaveResponseData = false)
     public R<PageR<UserEntity>> getUserList(
             @RequestParam(value = "page", defaultValue = "1") int page,
             @RequestParam(value = "size", defaultValue = "20") int size,
@@ -80,7 +81,8 @@ public class AdminUserController {
                     """
     )
     @GetMapping("/getUserInfo")
-    @Log(title = "管理员获取用户详情", businessType = BusinessType.SELECT)
+    @Log(title = "管理员获取用户详情", businessType = BusinessType.SELECT,
+            isSaveRequestData = false, isSaveResponseData = false)
     public R<UserProfileEntity> getUserInfo(@RequestParam("userId") Long userId) {
         return R.ok(userService.getUserDetailInfoAdmin(userId));
     }
@@ -97,7 +99,8 @@ public class AdminUserController {
                     """
     )
     @PostMapping("/changeUserProfile")
-    @Log(title = "管理员更新用户资料", businessType = BusinessType.UPDATE)
+    @Log(title = "管理员更新用户资料", businessType = BusinessType.UPDATE,
+            isSaveRequestData = false, isSaveResponseData = false)
     public R<Void> updateUserProfile(@RequestBody UserProfileAdminUpdateRequest req) {
         userService.updateProfileAdmin(req);
         return R.ok();
@@ -115,7 +118,8 @@ public class AdminUserController {
                     """
     )
     @PostMapping("/changeUserInfo")
-    @Log(title = "管理员更新用户信息", businessType = BusinessType.UPDATE)
+    @Log(title = "管理员更新用户信息", businessType = BusinessType.UPDATE,
+            isSaveRequestData = false, isSaveResponseData = false)
     public R<Void> updateUserInfo(@RequestBody UserInfoAdminUpdateRequest req) {
         userService.updateUserInfoAdmin(req);
         return R.ok();
@@ -133,7 +137,8 @@ public class AdminUserController {
                     """
     )
     @PostMapping("/resetPassword")
-    @Log(title = "管理员重置用户密码", businessType = BusinessType.UPDATE)
+    @Log(title = "管理员重置用户密码", businessType = BusinessType.UPDATE,
+            isSaveRequestData = false, isSaveResponseData = false)
     public R<Void> resetPassword(@RequestBody AuthPwdAdminResetRequest req) {
         userService.resetPasswordAdmin(req);
         return R.ok();

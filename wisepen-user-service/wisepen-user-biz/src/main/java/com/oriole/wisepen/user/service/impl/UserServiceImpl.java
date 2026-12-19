@@ -6,7 +6,6 @@ import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.BCrypt;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.CollectionUtils;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -368,6 +367,8 @@ public class UserServiceImpl implements IUserService {
         userMapper.updateById(userEntity);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateUserInfoAdmin(UserInfoAdminUpdateRequest req) {
         Long userId = req.getUserId();
         UserEntity userEntity = userMapper.selectById(userId);
@@ -397,18 +398,18 @@ public class UserServiceImpl implements IUserService {
 
         // 处理身份变更副作用
         if (req.getIdentityType() != null && !req.getIdentityType().equals(userEntity.getIdentityType())) {
-            LambdaUpdateWrapper<UserProfileEntity> updateWrapper = new LambdaUpdateWrapper<>();
             if (req.getIdentityType() == IdentityType.STUDENT) {
-                updateWrapper.eq(UserProfileEntity::getUserId, userId)
-                        .set(UserProfileEntity::getAcademicTitle, null);
+                userProfileMapper.update(null, Wrappers.<UserProfileEntity>lambdaUpdate()
+                        .eq(UserProfileEntity::getUserId, userId)
+                        .set(UserProfileEntity::getAcademicTitle, null));
             } else if (req.getIdentityType() == IdentityType.TEACHER) {
-                updateWrapper.eq(UserProfileEntity::getUserId, userId)
+                userProfileMapper.update(null, Wrappers.<UserProfileEntity>lambdaUpdate()
+                        .eq(UserProfileEntity::getUserId, userId)
                         .set(UserProfileEntity::getMajor, null)
                         .set(UserProfileEntity::getClassName, null)
                         .set(UserProfileEntity::getEnrollmentYear, null)
-                        .set(UserProfileEntity::getDegreeLevel, null);
+                        .set(UserProfileEntity::getDegreeLevel, null));
             }
-            userProfileMapper.update(null, updateWrapper);
         }
 
         BeanUtil.copyProperties(req, userEntity, CopyOptions.create().setIgnoreNullValue(true));
@@ -439,10 +440,17 @@ public class UserServiceImpl implements IUserService {
             queryWrapper.and(wrapper -> {
                 wrapper.like(UserEntity::getRealName, kw).or().eq(UserEntity::getCampusNo, kw).or()
                         .eq(UserEntity::getUsername, kw);
-                wrapper.or().eq(UserEntity::getUserId, Long.valueOf(kw));
+                // 姓名、用户名、混合学工号和超长数字仍按文本检索。
+                Long candidateId;
+                try {
+                    candidateId = Long.valueOf(kw);
+                } catch (NumberFormatException notUserId) {
+                    return;
+                }
+                wrapper.or().eq(UserEntity::getUserId, candidateId);
             });
         }
-        queryWrapper.orderByDesc(UserEntity::getCreateTime);
+        queryWrapper.orderByDesc(UserEntity::getCreateTime, UserEntity::getUserId);
 
         Page<UserEntity> result = userMapper.selectPage(new Page<>(page, size), queryWrapper);
 
