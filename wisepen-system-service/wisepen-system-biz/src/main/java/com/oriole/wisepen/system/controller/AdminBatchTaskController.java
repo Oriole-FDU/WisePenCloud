@@ -11,6 +11,8 @@ import com.oriole.wisepen.system.api.domain.dto.req.BatchTaskCreateRequest;
 import com.oriole.wisepen.system.api.domain.dto.res.BatchTaskItemResponse;
 import com.oriole.wisepen.system.api.domain.dto.res.BatchTaskResponse;
 import com.oriole.wisepen.system.api.enums.BatchTaskItemStatus;
+import com.oriole.wisepen.system.api.enums.BatchTaskStatus;
+import com.oriole.wisepen.system.api.enums.BatchTaskType;
 import com.oriole.wisepen.system.service.BatchTaskService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -110,6 +112,27 @@ public class AdminBatchTaskController {
     }
 
     @Operation(
+            summary = "分页查询批量任务",
+            description = """
+                    - 用途：管理员查看批量任务历史与当前执行进度。
+                    - 请求：taskId、type、status 为可选精确筛选条件，page 和 size 控制分页。
+                    - 约束：需要平台管理员身份，页码从 1 开始，每页最多 100 条。
+                    - 处理：排除软删除记录，按创建时间和 ID 倒序排列，批量汇总当前页任务项。
+                    - 失败：筛选未命中返回空页。
+                    - 响应：任务摘要、各状态计数和分页信息，不返回任务参数。
+                    """
+    )
+    @GetMapping("/listTasks")
+    public R<PageR<BatchTaskResponse>> listTasks(
+            @RequestParam(required = false) @Min(1) Long taskId,
+            @RequestParam(required = false) BatchTaskType type,
+            @RequestParam(required = false) BatchTaskStatus status,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return R.ok(batchTaskService.listTasks(taskId, type, status, page, size));
+    }
+
+    @Operation(
             summary = "查询批量任务",
             description = """
                     - 用途：查询批量任务的当前生命周期状态、规范化业务参数和执行进度。
@@ -117,7 +140,7 @@ public class AdminBatchTaskController {
                     - 约束：当前身份必须是平台管理员；任务必须存在且未删除。
                     - 处理：读取任务主记录，并按任务项状态实时聚合待执行、执行中、成功和失败数量；不修改任务状态。
                     - 失败：任务不存在或已删除 -> SysError.BATCH_TASK_NOT_FOUND。
-                    - 响应：返回任务信息、meta、各状态数量和生命周期时间。
+                    - 响应：注册任务隐藏注册参数，返回任务信息、各状态数量和生命周期时间。
                     """
     )
     @GetMapping("/getTaskInfo")
@@ -133,7 +156,7 @@ public class AdminBatchTaskController {
                     - 约束：当前身份必须是平台管理员；任务必须存在且未删除。
                     - 处理：按任务项 ID 升序分页读取，解析通用 meta 和 result；不重试或修改任务项。
                     - 失败：任务不存在或已删除 -> SysError.BATCH_TASK_NOT_FOUND。
-                    - 响应：返回任务项分页、状态、结构化参数与结果、错误码和生命周期时间。
+                    - 响应：返回任务项分页、状态、目标和结果（注册参数仅返回用户名）、错误码和生命周期时间。
                     """
     )
     @GetMapping("/listTaskItems")

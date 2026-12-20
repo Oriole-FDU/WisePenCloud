@@ -95,13 +95,18 @@ public class ResourceForkBatchTaskExecutor implements BatchTaskExecutor {
         }
         taskMeta.setTargetUserIds(targetUserIds);
 
+        if (!StringUtils.hasText(taskMeta.getSourceResourceId())) {
+            throw new ServiceException(SysError.BATCH_TASK_META_INVALID);
+        }
         // 校验资源是否存在
         List<ResourceItemInfoResDTO> resources = remoteResourceService
                 .listResourceBaseInfo(List.of(taskMeta.getSourceResourceId())).getData();
-        if (resources == null) throw new ServiceException(BatchTaskError.RESOURCE_FORK_SOURCE_NOT_FOUND);
+        if (resources == null || resources.isEmpty()) throw new ServiceException(BatchTaskError.RESOURCE_FORK_SOURCE_NOT_FOUND);
 
         ResourceItemInfoResDTO sourceResource = resources.getFirst();
 
+        // 执行时使用资源服务确认的类型，不信任请求中的类型。
+        taskMeta.setSourceResourceType(sourceResource.getResourceType());
         Integer currentVersion = switch (sourceResource.getResourceType()) {
             case NOTE, DRAWIO -> {
                 NoteSnapshotResponse snapshot = remoteNoteService
@@ -123,6 +128,7 @@ public class ResourceForkBatchTaskExecutor implements BatchTaskExecutor {
 
         List<BatchTaskItemEntity> items = new ArrayList<>(targetUserIds.size());
         try {
+            task.setMeta(objectMapper.writeValueAsString(taskMeta));
             for (Long userId : targetUserIds) {
                 boolean validUser = validUserIds.contains(userId);
                 ResourceForkTaskMeta itemMeta = BeanUtil.copyProperties(taskMeta, ResourceForkTaskMeta.class);
@@ -192,7 +198,7 @@ public class ResourceForkBatchTaskExecutor implements BatchTaskExecutor {
             }
 
             ObjectNode result = objectMapper.createObjectNode()
-                    .put("targetUserId", targetUserId)
+                    .put("targetUserId", Long.toString(targetUserId))
                     .put("targetResourceId", targetResourceId);
             if (StringUtils.hasText(targetTagId)) result.put("targetTagId", targetTagId);
             taskItem.setResult(objectMapper.writeValueAsString(result));

@@ -16,6 +16,7 @@ import com.oriole.wisepen.system.api.domain.dto.req.BatchTaskCreateRequest;
 import com.oriole.wisepen.system.api.domain.dto.res.BatchTaskItemResponse;
 import com.oriole.wisepen.system.api.domain.dto.res.BatchTaskResponse;
 import com.oriole.wisepen.system.api.enums.BatchTaskItemStatus;
+import com.oriole.wisepen.system.api.enums.BatchTaskType;
 import com.oriole.wisepen.system.api.enums.BatchTaskStatus;
 import com.oriole.wisepen.system.domain.entity.BatchTaskEntity;
 import com.oriole.wisepen.system.domain.entity.BatchTaskItemEntity;
@@ -32,9 +33,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
-import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -204,29 +207,57 @@ public class BatchTaskServiceImpl implements BatchTaskService {
     }
 
     @Override
+    public PageR<BatchTaskResponse> listTasks(Long taskId, BatchTaskType type, BatchTaskStatus status,
+                                               int page, int size) {
+        // 大批量注册参数不应进入列表查询、序列化或审计。
+        LambdaQueryWrapper<BatchTaskEntity> query = Wrappers.<BatchTaskEntity>lambdaQuery()
+                .select(BatchTaskEntity::getId, BatchTaskEntity::getName, BatchTaskEntity::getType,
+                        BatchTaskEntity::getStatus, BatchTaskEntity::getOperatorUserId,
+                        BatchTaskEntity::getCreateTime, BatchTaskEntity::getStartTime, BatchTaskEntity::getFinishTime)
+                .isNull(BatchTaskEntity::getDeletedAt)
+                .eq(taskId != null, BatchTaskEntity::getId, taskId)
+                .eq(type != null, BatchTaskEntity::getType, type)
+                .eq(status != null, BatchTaskEntity::getStatus, status)
+                .orderByDesc(BatchTaskEntity::getCreateTime, BatchTaskEntity::getId);
+        IPage<BatchTaskEntity> result = batchTaskMapper.selectPage(new Page<>(page, size), query);
+        PageR<BatchTaskResponse> response = new PageR<>(result.getTotal(), page, size);
+        response.addAll(summarize(result.getRecords()));
+        return response;
+    }
+
+    private List<BatchTaskResponse> summarize(List<BatchTaskEntity> tasks) {
+        if (tasks.isEmpty()) return List.of();
+        List<Long> ids = tasks.stream().map(BatchTaskEntity::getId).toList();
+        Map<Long, BatchTaskResponse> counts = batchTaskItemMapper.countByTaskIds(ids).stream()
+                .collect(Collectors.toMap(BatchTaskResponse::getTaskId, Function.identity()));
+        return tasks.stream().map(task -> {
+            BatchTaskResponse row = counts.getOrDefault(task.getId(), new BatchTaskResponse());
+            row.setTaskId(task.getId());
+            row.setType(task.getType());
+            row.setName(task.getName());
+            row.setStatus(task.getStatus());
+            row.setOperatorUserId(task.getOperatorUserId());
+            row.setCreateTime(task.getCreateTime());
+            row.setStartTime(task.getStartTime());
+            row.setFinishTime(task.getFinishTime());
+            row.setMeta(Map.of());
+            return row;
+        }).toList();
+    }
+
+    @Override
     public BatchTaskResponse getTaskInfo(Long taskId) {
         BatchTaskEntity task = getTaskEntity(taskId);
-
-        BatchTaskResponse response = BeanUtil.copyProperties(task, BatchTaskResponse.class, "meta");
-        response.setTaskId(task.getId());
-        response.setMeta(readJson(task.getMeta()));
-
-        // 计算统计信息
-        long pendingCount = countItems(taskId, BatchTaskItemStatus.PENDING);
-        long runningCount = countItems(taskId, BatchTaskItemStatus.RUNNING);
-        long successCount = countItems(taskId, BatchTaskItemStatus.SUCCEEDED);
-        long failedCount = countItems(taskId, BatchTaskItemStatus.FAILED);
-        response.setTotalCount(pendingCount + runningCount + successCount + failedCount);
-        response.setPendingCount(pendingCount);
-        response.setRunningCount(runningCount);
-        response.setSuccessCount(successCount);
-        response.setFailedCount(failedCount);
+        BatchTaskResponse response = summarize(List.of(task)).getFirst();
+        if (task.getType() == BatchTaskType.RESOURCE_FORK) {
+            response.setMeta(readJson(task.getMeta()));
+        }
         return response;
     }
 
     @Override
     public PageR<BatchTaskItemResponse> listTaskItems(Long taskId, BatchTaskItemStatus status, int page, int size) {
-        getTaskEntity(taskId);
+        BatchTaskEntity task = getTaskEntity(taskId);
         LambdaQueryWrapper<BatchTaskItemEntity> wrapper = Wrappers.<BatchTaskItemEntity>lambdaQuery()
                 .eq(BatchTaskItemEntity::getTaskId, taskId)
                 .eq(status != null, BatchTaskItemEntity::getStatus, status)
@@ -239,8 +270,22 @@ public class BatchTaskServiceImpl implements BatchTaskService {
             BatchTaskItemResponse itemResponse = BeanUtil.copyProperties(
                     item, BatchTaskItemResponse.class, "meta", "result");
             itemResponse.setItemId(item.getId());
-            itemResponse.setMeta(readJson(item.getMeta()));
-            itemResponse.setResult(readJson(item.getResult()));
+            if (task.getType() == BatchTaskType.USER_REGISTER) {
+                // 历史任务可能包含密码与联系方式，只展示定位失败行所需的用户名。
+                try {
+                    String username = objectMapper.readTree(item.getMeta()).at("/users/0/username").asText("");
+                    itemResponse.setMeta(Map.of("username", username));
+                } catch (JsonProcessingException e) {
+                    throw new ServiceException(SysError.BATCH_TASK_META_INVALID);
+                }
+            } else {
+                itemResponse.setMeta(readJson(item.getMeta()));
+            }
+            Map<String, Object> resultFields = readJson(item.getResult());
+            // 历史执行器将 Long 写成 JSON 数字，不能让浏览器丢失精度。
+            resultFields.computeIfPresent("userId", (key, value) -> value.toString());
+            resultFields.computeIfPresent("targetUserId", (key, value) -> value.toString());
+            itemResponse.setResult(resultFields);
             return itemResponse;
         }).toList());
 
@@ -255,14 +300,8 @@ public class BatchTaskServiceImpl implements BatchTaskService {
         return task;
     }
 
-    private long countItems(Long taskId, BatchTaskItemStatus status) {
-        return batchTaskItemMapper.selectCount(Wrappers.<BatchTaskItemEntity>lambdaQuery()
-                .eq(BatchTaskItemEntity::getTaskId, taskId)
-                .eq(BatchTaskItemEntity::getStatus, status));
-    }
-
     private Map<String, Object> readJson(String value) {
-        if (value == null) return Collections.emptyMap();
+        if (value == null) return new HashMap<>();
         try {
             return objectMapper.readValue(value, new TypeReference<>() {
             });

@@ -5,6 +5,8 @@ import com.oriole.wisepen.system.api.domain.dto.req.BatchTaskCreateRequest;
 import com.oriole.wisepen.system.api.domain.dto.res.BatchTaskItemResponse;
 import com.oriole.wisepen.system.api.domain.dto.res.BatchTaskResponse;
 import com.oriole.wisepen.system.api.enums.BatchTaskItemStatus;
+import com.oriole.wisepen.system.api.enums.BatchTaskStatus;
+import com.oriole.wisepen.system.api.enums.BatchTaskType;
 
 public interface BatchTaskService {
 
@@ -15,6 +17,8 @@ public interface BatchTaskService {
     void stopTask(Long taskId);
 
     void deleteTask(Long taskId, Long operatorUserId);
+
+    PageR<BatchTaskResponse> listTasks(Long taskId, BatchTaskType type, BatchTaskStatus status, int page, int size);
 
     BatchTaskResponse getTaskInfo(Long taskId);
 
