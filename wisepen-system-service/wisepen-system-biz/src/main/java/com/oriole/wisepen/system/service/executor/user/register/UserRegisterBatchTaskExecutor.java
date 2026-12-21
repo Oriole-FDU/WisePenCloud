@@ -48,6 +48,7 @@ public class UserRegisterBatchTaskExecutor implements BatchTaskExecutor {
 
             List<BatchTaskItemEntity> items = new ArrayList<>(taskMeta.getUsers().size());
             for (UserRegisterReqDTO user : taskMeta.getUsers()) {
+                if (user == null) throw new ServiceException(SysError.BATCH_TASK_META_INVALID);
                 UserRegisterTaskMeta itemMeta = new UserRegisterTaskMeta();
                 itemMeta.setUsers(List.of(user));
                 items.add(BatchTaskItemEntity.builder()
@@ -78,7 +79,7 @@ public class UserRegisterBatchTaskExecutor implements BatchTaskExecutor {
             }
 
             ObjectNode result = objectMapper.createObjectNode()
-                    .put("userId", userId)
+                    .put("userId", userId.toString())
                     .put("username", registerRequest.getUsername());
             taskItem.setResult(objectMapper.writeValueAsString(result));
             return taskItem;

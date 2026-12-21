@@ -1,6 +1,7 @@
 package com.oriole.wisepen.system.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.oriole.wisepen.system.api.domain.dto.res.BatchTaskResponse;
 import com.oriole.wisepen.system.api.enums.BatchTaskItemStatus;
 import com.oriole.wisepen.system.domain.entity.BatchTaskItemEntity;
 import org.apache.ibatis.annotations.Insert;
@@ -14,6 +15,23 @@ import java.util.List;
 
 @Mapper
 public interface BatchTaskItemMapper extends BaseMapper<BatchTaskItemEntity> {
+    @Select("""
+            <script>
+            SELECT task_id AS taskId, COUNT(*) AS totalCount,
+                   SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) AS pendingCount,
+                   SUM(CASE WHEN status = 'RUNNING' THEN 1 ELSE 0 END) AS runningCount,
+                   SUM(CASE WHEN status = 'SUCCEEDED' THEN 1 ELSE 0 END) AS successCount,
+                   SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failedCount
+            FROM batch_task_item
+            WHERE task_id IN
+            <foreach collection="taskIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+            GROUP BY task_id
+            </script>
+            """)
+    List<BatchTaskResponse> countByTaskIds(@Param("taskIds") List<Long> taskIds);
+
     @Insert("""
             <script>
             INSERT INTO batch_task_item
