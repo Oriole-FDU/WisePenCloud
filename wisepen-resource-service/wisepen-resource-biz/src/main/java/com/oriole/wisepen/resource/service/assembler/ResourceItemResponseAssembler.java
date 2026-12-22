@@ -340,6 +340,21 @@ public class ResourceItemResponseAssembler {
         }).toList();
     }
 
+    public static MarketSaleInfoResponse toMarketSaleInfo(MarketSaleInfo marketSaleInfo) {
+        // MarketSaleInfo 转换为 MarketSaleInfoResponse
+        MarketSaleInfoResponse marketSaleInfoResponse = BeanUtil.copyProperties(marketSaleInfo, MarketSaleInfoResponse.class);
+        if (marketSaleInfo.getReviewActionsMask() != null) { // 若未设置应保持为空
+            marketSaleInfoResponse.setReviewActions(ResourceAction.permissionCodeToActions(marketSaleInfo.getReviewActionsMask()));
+        }
+        List<MarketSaleTierResponse> marketSaleTierList = marketSaleInfo.getMarketSaleTiers() == null ? Collections.emptyList() : marketSaleInfo.getMarketSaleTiers().stream().map(marketSaleTier -> {
+            MarketSaleTierResponse marketSaleTierResponse = BeanUtil.copyProperties(marketSaleTier, MarketSaleTierResponse.class);
+            marketSaleTierResponse.setGrantedActions(ResourceAction.permissionCodeToActions(marketSaleTier.getGrantedActionsMask()));
+            return marketSaleTierResponse;
+        }).toList();
+        marketSaleInfoResponse.setMarketSaleTiers(marketSaleTierList);
+        return marketSaleInfoResponse;
+    }
+
     private List<Map<String, MarketSaleInfoResponse>> resolveMarketSaleInfo(List<GroupTagBind> groupBinds) {
         Map<String, MarketSaleInfoResponse> onShelf = new HashMap<>();
         Map<String, MarketSaleInfoResponse> notOnShelf = new HashMap<>();
@@ -349,17 +364,7 @@ public class ResourceItemResponseAssembler {
         groupBinds.forEach(bind -> {
             if (bind.getMarketSaleInfo() != null) {
                 MarketSaleInfo marketSaleInfo = bind.getMarketSaleInfo();
-                // MarketSaleInfo 转换为 MarketSaleInfoResponse
-                MarketSaleInfoResponse marketSaleInfoResponse = BeanUtil.copyProperties(marketSaleInfo, MarketSaleInfoResponse.class);
-                if (marketSaleInfo.getReviewActionsMask() != null) { // 若未设置应保持为空
-                    marketSaleInfoResponse.setReviewActions(ResourceAction.permissionCodeToActions(marketSaleInfo.getReviewActionsMask()));
-                }
-                List<MarketSaleTierResponse> marketSaleTierList = marketSaleInfo.getMarketSaleTiers() == null ? Collections.emptyList() : marketSaleInfo.getMarketSaleTiers().stream().map(marketSaleTier -> {
-                    MarketSaleTierResponse marketSaleTierResponse = BeanUtil.copyProperties(marketSaleTier, MarketSaleTierResponse.class);
-                    marketSaleTierResponse.setGrantedActions(ResourceAction.permissionCodeToActions(marketSaleTier.getGrantedActionsMask()));
-                    return marketSaleTierResponse;
-                }).toList();
-                marketSaleInfoResponse.setMarketSaleTiers(marketSaleTierList);
+                MarketSaleInfoResponse marketSaleInfoResponse = toMarketSaleInfo(marketSaleInfo);
                 // 拆分是否已经上架
                 if (marketSaleInfo.getStatus() == MarketSaleStatus.PUBLISHED) {
                     onShelf.put(bind.getGroupId(), marketSaleInfoResponse);

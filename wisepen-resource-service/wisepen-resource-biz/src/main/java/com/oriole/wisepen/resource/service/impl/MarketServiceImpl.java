@@ -8,11 +8,12 @@ import com.oriole.wisepen.common.core.exception.ServiceException;
 import com.oriole.wisepen.resource.domain.GroupTagBind;
 import com.oriole.wisepen.resource.domain.MarketSaleInfo;
 import com.oriole.wisepen.resource.domain.base.MarketSaleTierBase;
+import com.oriole.wisepen.resource.domain.dto.req.MarketPurchaseRequest;
 import com.oriole.wisepen.resource.domain.dto.req.MarketSaleAuditRequest;
 import com.oriole.wisepen.resource.domain.dto.req.MarketSaleOffShelfRequest;
 import com.oriole.wisepen.resource.domain.dto.req.MarketSalePublishRequest;
-import com.oriole.wisepen.resource.domain.dto.req.MarketPurchaseRequest;
 import com.oriole.wisepen.resource.domain.dto.res.MarketOrderResponse;
+import com.oriole.wisepen.resource.domain.dto.res.MarketSaleInfoResponse;
 import com.oriole.wisepen.resource.domain.entity.MarketOrderEntity;
 import com.oriole.wisepen.resource.domain.entity.ResourceItemEntity;
 import com.oriole.wisepen.resource.enums.MarketSaleStatus;
@@ -26,6 +27,7 @@ import com.oriole.wisepen.resource.repository.MarketOrderRepository;
 import com.oriole.wisepen.resource.repository.ResourceItemRepository;
 import com.oriole.wisepen.resource.service.IMarketService;
 import com.oriole.wisepen.resource.service.IResourceService;
+import com.oriole.wisepen.resource.service.assembler.ResourceItemResponseAssembler;
 import com.oriole.wisepen.system.api.domain.mq.ClientEventMeta;
 import com.oriole.wisepen.system.api.enums.ClientEventType;
 import com.oriole.wisepen.system.api.enums.MarketChangeType;
@@ -34,17 +36,21 @@ import com.oriole.wisepen.user.api.domain.base.GroupDisplayBase;
 import com.oriole.wisepen.user.api.domain.dto.req.WalletSettleCoinTradeRequest;
 import com.oriole.wisepen.user.api.feign.RemoteUserService;
 import com.oriole.wisepen.user.api.feign.RemoteWalletService;
+
+import java.time.LocalDateTime;
+import java.util.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-
-import java.time.LocalDateTime;
-import java.util.*;
 
 import static com.oriole.wisepen.resource.constant.ResourceConstants.MARKET_GROUP_PREFIX;
 
@@ -54,6 +60,7 @@ import static com.oriole.wisepen.resource.constant.ResourceConstants.MARKET_GROU
 public class MarketServiceImpl implements IMarketService {
 
     private final IResourceService resourceService;
+    private final MongoTemplate mongoTemplate;
 
     private final MarketOrderRepository marketOrderRepository;
     private final ResourceItemRepository resourceItemRepository;
@@ -188,6 +195,12 @@ public class MarketServiceImpl implements IMarketService {
     }
 
     @Override
+    public MarketSaleInfoResponse getSaleInfo(String resourceId, String marketGroupId) {
+        ResourceItemEntity resource = resourceService.getResourceEntity(resourceId);
+        return ResourceItemResponseAssembler.toMarketSaleInfo(getmarketSaleInfo(resource, marketGroupId));
+    }
+
+    @Override
     public void auditSaleInfo(MarketSaleAuditRequest request, String operatorId) {
         // 当拒绝或封禁资源时，必须提供理由
         if ((request.getStatus() == MarketSaleStatus.REJECTED || request.getStatus() == MarketSaleStatus.BANNED)
@@ -202,23 +215,47 @@ public class MarketServiceImpl implements IMarketService {
 
         MarketSaleStatus oldMarketSaleStatus = marketSaleInfo.getStatus(); // 旧状态
 
-        // 审计的版本号必须与当前版本号对应（防止在审查时用户更新导致漏检）
-        if (!Objects.equals(marketSaleInfo.getOfferVersion(), request.getOfferVersion())) {
+        List<String> offerIds = marketSaleInfo.getMarketSaleTiers().stream().map(MarketSaleTierBase::getOfferId).toList();
+        if (!Objects.equals(marketSaleInfo.getOfferVersion(), request.getOfferVersion())
+                || (request.getExpectedStatus() != null && request.getExpectedStatus() != oldMarketSaleStatus)
+                || (request.getExpectedOfferIds() != null && !offerIds.equals(request.getExpectedOfferIds()))) {
             throw new ServiceException(ResourceError.MARKET_AUDIT_VERSION_CONFLICT);
         }
 
+        // 绑定同一组、版本及售卖档位，避免并发审核或同版本改价后按旧快照覆盖整份资源。
+        Criteria bind = Criteria.where("groupId").is(marketGroupId)
+                .and("marketSaleInfo.offerVersion").is(request.getOfferVersion())
+                .and("marketSaleInfo.status").is(oldMarketSaleStatus)
+                .and("marketSaleInfo.marketSaleTiers").size(offerIds.size());
+        for (int i = 0; i < offerIds.size(); i++) {
+            bind.and("marketSaleInfo.marketSaleTiers." + i + ".offerId").is(offerIds.get(i));
+        }
+        Map<String, Integer> overrides = resource.getOverrideGrantedActionsMask();
+        Query current = Query.query(Criteria.where("resourceId").is(resource.getResourceId())
+                .and("deletedAt").is(null)
+                .and("overrideGrantedActionsMask").is(overrides)
+                .and("groupBinds").elemMatch(bind));
+        Map<String, Integer> updated = overrides == null ? new HashMap<>() : new HashMap<>(overrides);
+        if (request.getStatus() == MarketSaleStatus.PUBLISHED) {
+            updated.remove(marketGroupId);
+        } else {
+            updated.put(marketGroupId, 0);
+        }
+        LocalDateTime now = LocalDateTime.now();
+        Update audit = new Update()
+                .set("groupBinds.$.marketSaleInfo.status", request.getStatus())
+                .set("groupBinds.$.marketSaleInfo.auditMessage", request.getAuditMessage())
+                .set("groupBinds.$.marketSaleInfo.auditAt", now)
+                .set("groupBinds.$.marketSaleInfo.auditorId", operatorId)
+                .set("overrideGrantedActionsMask", updated)
+                .set("updateTime", now);
+        if (mongoTemplate.updateFirst(current, audit, ResourceItemEntity.class).getMatchedCount() != 1) {
+            throw new ServiceException(ResourceError.MARKET_AUDIT_VERSION_CONFLICT);
+        }
         marketSaleInfo.setStatus(request.getStatus());
         marketSaleInfo.setAuditMessage(request.getAuditMessage());
-        marketSaleInfo.setAuditAt(LocalDateTime.now());
+        marketSaleInfo.setAuditAt(now);
         marketSaleInfo.setAuditorId(operatorId);
-
-        if (resource.getOverrideGrantedActionsMask() == null) resource.setOverrideGrantedActionsMask(new HashMap<>());
-        if (request.getStatus() == MarketSaleStatus.PUBLISHED) {
-            resource.getOverrideGrantedActionsMask().remove(marketGroupId); // 上架，该资源可从 MARKET 组获得权限
-        } else {
-            resource.getOverrideGrantedActionsMask().put(marketGroupId, 0); // 在上架前，该资源不能从 MARKET 组获得任何权限
-        }
-        resourceItemRepository.save(resource);
 
         if (marketSaleInfo.getStatus() == MarketSaleStatus.PUBLISHED && oldMarketSaleStatus != marketSaleInfo.getStatus()) {
             // 如果改变后为发布状态（说明是新上架），则触发 ACL 重算

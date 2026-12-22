@@ -2,9 +2,10 @@ package com.oriole.wisepen.resource.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
 import co.elastic.clients.elasticsearch._types.FieldValue;
-import co.elastic.clients.elasticsearch._types.query_dsl.Query;
+import co.elastic.clients.elasticsearch._types.SortOrder;
 import co.elastic.clients.elasticsearch._types.query_dsl.BoolQuery;
 import co.elastic.clients.elasticsearch._types.query_dsl.ChildScoreMode;
+import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import com.oriole.wisepen.common.core.domain.PageR;
 import com.oriole.wisepen.common.core.domain.enums.GroupRoleType;
 import com.oriole.wisepen.common.core.exception.ServiceException;
@@ -18,6 +19,11 @@ import com.oriole.wisepen.resource.enums.ResourceType;
 import com.oriole.wisepen.resource.enums.SearchScope;
 import com.oriole.wisepen.resource.exception.ResourceError;
 import com.oriole.wisepen.resource.service.ISearchQueryService;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
@@ -35,11 +41,6 @@ import org.springframework.data.elasticsearch.core.query.highlight.HighlightFiel
 import org.springframework.data.elasticsearch.core.query.highlight.HighlightParameters;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * 全文搜索查询服务
@@ -111,6 +112,12 @@ public class SearchQueryServiceImpl implements ISearchQueryService {
                 .withPageable(pageable)
                 .withTrackTotalHits(true);
 
+        // 同分资源按更新时间和唯一索引键稳定翻页，保留关键词相关性优先。
+        if (StringUtils.hasText(keyword)) {
+            builder.withSort(s -> s.score(score -> score.order(SortOrder.Desc)));
+        }
+        builder.withSort(s -> s.field(f -> f.field("updateTime").order(SortOrder.Desc)));
+        builder.withSort(s -> s.field(f -> f.field("id").order(SortOrder.Asc)));
         NativeQuery nativeQuery = builder.build();
 
         // 执行 Query
@@ -159,8 +166,10 @@ public class SearchQueryServiceImpl implements ISearchQueryService {
     private Query buildMarketQuery(String keyword, String marketGroupId, SearchScope scope, MarketSaleStatus marketSaleStatus) {
         BoolQuery.Builder bool = new BoolQuery.Builder();
 
-        // [must] 关键词召回
-        bool.must(buildKeywordQuery(keyword, SearchConstants.MARKET_BOOSTED_SEARCH_FIELDS));
+        // [must] 关键词召回；关键词为空时允许管理员按状态浏览完整队列
+        if (StringUtils.hasText(keyword)) {
+            bool.must(buildKeywordQuery(keyword, SearchConstants.MARKET_BOOSTED_SEARCH_FIELDS));
+        }
 
         // [filter] SearchScope 类型过滤
         if (scope != null) {
