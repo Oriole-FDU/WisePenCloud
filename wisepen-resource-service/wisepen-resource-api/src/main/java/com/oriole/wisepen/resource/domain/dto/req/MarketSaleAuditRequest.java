@@ -4,6 +4,8 @@ import com.oriole.wisepen.resource.constant.ResourceValidationMsg;
 import com.oriole.wisepen.resource.enums.MarketSaleStatus;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+
+import java.util.List;
 import lombok.Data;
 
 @Data
@@ -21,4 +23,8 @@ public class MarketSaleAuditRequest {
     private Integer offerVersion;
 
     private String auditMessage;
+
+    // 同一内容版本重新提交也可能改变价格与权限。
+    private MarketSaleStatus expectedStatus;
+    private List<String> expectedOfferIds;
 }
